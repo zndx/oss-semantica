@@ -5188,13 +5188,81 @@ class ContextGraph:
                 pass
         return 0.0
 
+    def restore_snapshot(
+        self,
+        *,
+        graph_id: str,
+        nodes: List[ContextNode],
+        edges: List[ContextEdge],
+    ) -> None:
+        """Replace this graph with nodes and edges already loaded from storage.
+
+        The mutation callback stays suspended for the swap, so a restore does
+        not write the same rows back out. Decision indexes are rebuilt from
+        the restored nodes and their ``involves`` edges.
+        """
+        if not isinstance(graph_id, str) or not graph_id.strip():
+            raise ValueError("graph_id is required")
+
+        nodes_by_id: Dict[str, ContextNode] = {}
+        for node in nodes:
+            node_id = getattr(node, "node_id", None)
+            if not isinstance(node_id, str) or not node_id.strip():
+                continue
+            nodes_by_id[node_id] = node
+
+        adjacency: Dict[str, List[ContextEdge]] = defaultdict(list)
+        edge_index: Dict[str, ContextEdge] = {}
+        edge_type_index: Dict[str, List[ContextEdge]] = defaultdict(list)
+        kept_edges: List[ContextEdge] = []
+        for edge in edges:
+            if edge.source_id not in nodes_by_id or edge.target_id not in nodes_by_id:
+                continue
+            if edge.edge_id in edge_index:
+                continue
+            edge_index[edge.edge_id] = edge
+            kept_edges.append(edge)
+            adjacency[edge.source_id].append(edge)
+            edge_type_index[edge.edge_type].append(edge)
+
+        node_type_index: Dict[str, Set[str]] = defaultdict(set)
+        for node in nodes_by_id.values():
+            kind = node.node_type if isinstance(node.node_type, str) and node.node_type else "unknown"
+            node_type_index[kind].add(node.node_id)
+
+        previous = self._suspend_mutation_callback
+        self._suspend_mutation_callback = True
+        try:
+            with self._lock:
+                self.graph_id = graph_id.strip()
+                self.nodes.clear()
+                self.nodes.update(nodes_by_id)
+                self.edges.clear()
+                self.edges.extend(kept_edges)
+                self._edge_index.clear()
+                self._edge_index.update(edge_index)
+                self._adjacency.clear()
+                self._adjacency.update(adjacency)
+                self.node_type_index.clear()
+                self.node_type_index.update(node_type_index)
+                self.edge_type_index.clear()
+                self.edge_type_index.update(edge_type_index)
+                self._linked_graphs.clear()
+                self._unresolved_links.clear()
+                self._analytics_cache.clear()
+                self._retractions.clear()
+                self._tombstones.clear()
+                self._rebuild_decision_indexes()
+        finally:
+            self._suspend_mutation_callback = previous
+
     def _rebuild_decision_indexes(self) -> None:
         """Rebuild all derived decision indexes from the current node store.
 
         This method is the single authoritative rebuild path.  It must be
         called (under the graph lock) after any operation that wholesale
         replaces ``self.nodes`` — namely ``load_from_file`` (JSON and Markdown
-        paths) and ``from_dict``.
+        paths), ``from_dict``, and ``restore_snapshot``.
 
         Contract:
         - Unconditionally clears ``_decisions``, ``_decision_index``,

@@ -226,8 +226,8 @@ async def record_decision(
     warehouse connection. When the warehouse client is attached, the
     mutation callback writes the node to Postgres, and Postgres sends the
     insert through impala_fdw to the warehouse. Iceberg settle belongs to
-    Signals. This process does not write Iceberg and does not reload the
-    warehouse on startup.
+    Signals. This process does not write Iceberg. Startup loads the live
+    graph back from ``warehouse.v_node`` and ``warehouse.v_edge``.
     """
     if body.policy_result and body.policy_result not in _POLICY_RESULTS:
         raise HTTPException(
