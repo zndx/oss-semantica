@@ -3778,11 +3778,23 @@ async def get_alignments(
     session: GraphSession = Depends(get_session),
 ):
     """Get all alignments for an entity using OntologyEngine.get_alignments."""
-    route_alignments = [
-        alignment
-        for alignment in _get_alignment_store(request).values()
-        if alignment.source == entity_uri or alignment.target == entity_uri
-    ]
+    # The live store holds OntologyAlignment. `.source` is provenance and
+    # `.target` does not exist, so those attributes 500 once a row is stored.
+    route_alignments = []
+    for item in _get_alignment_store(request).values():
+        source_uri = getattr(item, "source_uri", None)
+        target_uri = getattr(item, "target_uri", None)
+        relation = getattr(item, "relation", None)
+        if not source_uri or not target_uri or not relation:
+            continue
+        if source_uri == entity_uri or target_uri == entity_uri:
+            route_alignments.append(
+                AlignmentResponse(
+                    source=source_uri,
+                    predicate=relation,
+                    target=target_uri,
+                )
+            )
     try:
         from ...ontology import OntologyEngine
         

@@ -217,6 +217,8 @@ def test_each_landed_module_is_one_service():
     assert names == [
         "zndx.semantica.v1.Decisions",
         "zndx.semantica.v1.Graph",
+        "zndx.semantica.v1.Ontology",
+        "zndx.semantica.v1.Vocabulary",
     ]
     assert names.count("zndx.semantica.v1.Decisions") == 1
     for service in found:
@@ -416,13 +418,35 @@ def test_landed_services_advertise_on_startup(monkeypatch):
     assert {item.full_name for item in native[1:]} == {
         "zndx.semantica.v1.Decisions",
         "zndx.semantica.v1.Graph",
+        "zndx.semantica.v1.Ontology",
+        "zndx.semantica.v1.Vocabulary",
     }
     engine = _serve(native)
     try:
         names = _advertised(engine)
         assert engine.bound_port
+        from grpc_reflection.v1alpha.proto_reflection_descriptor_database import (
+            ProtoReflectionDescriptorDatabase,
+        )
+        from signals_engine.client import channel
+
+        target = f"127.0.0.1:{engine.bound_port}"
+        with channel(target) as opened:
+            database = ProtoReflectionDescriptorDatabase(opened)
+            vocabulary = database.FindFileContainingSymbol(
+                "zndx.semantica.v1.Vocabulary"
+            )
     finally:
         engine.stop()
     assert "zndx.agent.v1.Agents" in names
     assert "zndx.semantica.v1.Decisions" in names
     assert "zndx.semantica.v1.Graph" in names
+    assert "zndx.semantica.v1.Ontology" in names
+    assert "zndx.semantica.v1.Vocabulary" in names
+    methods = {
+        method.name
+        for service in vocabulary.service
+        if service.name == "Vocabulary"
+        for method in service.method
+    }
+    assert "ListSchemes" in methods
