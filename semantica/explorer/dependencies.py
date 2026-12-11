@@ -79,14 +79,24 @@ def authentication_configured() -> bool:
 
 
 def is_valid_api_key(candidate: Optional[str]) -> bool:
-    """Return True if *candidate* matches the configured key, or if the
-    server has explicitly opted into anonymous access."""
+    """Return True if *candidate* matches the current or previous key.
+
+    Anonymous access still opts in. ``SEMANTICA_API_KEY_PREVIOUS`` is the
+    overlap window so HTTP can rotate before the engine. Both values are
+    read on every call. An unset previous key leaves the current-key
+    comparison unchanged, including a missing current key.
+    """
     if anonymous_access_allowed():
         return True
-    expected = get_expected_api_key()
-    if not expected:
+    if not candidate:
         return False
-    return bool(candidate) and hmac.compare_digest(candidate, expected)
+    current = get_expected_api_key()
+    previous = os.environ.get("SEMANTICA_API_KEY_PREVIOUS") or None
+    if current and hmac.compare_digest(candidate, current):
+        return True
+    if previous and hmac.compare_digest(candidate, previous):
+        return True
+    return False
 
 
 def session_username(request: Request) -> Optional[str]:

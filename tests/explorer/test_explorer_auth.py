@@ -19,6 +19,7 @@ from semantica.context.context_graph import ContextGraph
 pytest.importorskip("fastapi")
 
 from semantica.explorer.app import create_app  # noqa: E402
+from semantica.explorer.dependencies import is_valid_api_key  # noqa: E402
 from semantica.explorer.session import GraphSession  # noqa: E402
 
 from starlette.testclient import TestClient  # noqa: E402
@@ -107,6 +108,54 @@ def test_protected_route_accepts_correct_key(client, monkeypatch):
     resp = client.get("/api/graph/nodes", headers={"X-API-Key": "correct-key"})
 
     assert resp.status_code == 200
+
+
+def test_api_key_matches_current_and_rejects_mismatch(monkeypatch):
+    monkeypatch.delenv("SEMANTICA_ALLOW_ANONYMOUS", raising=False)
+    monkeypatch.delenv("SEMANTICA_API_KEY_PREVIOUS", raising=False)
+    monkeypatch.setenv("SEMANTICA_API_KEY", "current-key")
+
+    assert is_valid_api_key("current-key") is True
+    assert is_valid_api_key("other-key") is False
+    assert is_valid_api_key(None) is False
+
+
+def test_api_key_matches_previous_when_set(monkeypatch):
+    monkeypatch.delenv("SEMANTICA_ALLOW_ANONYMOUS", raising=False)
+    monkeypatch.setenv("SEMANTICA_API_KEY", "current-key")
+    monkeypatch.setenv("SEMANTICA_API_KEY_PREVIOUS", "previous-key")
+
+    assert is_valid_api_key("previous-key") is True
+    assert is_valid_api_key("current-key") is True
+    assert is_valid_api_key("other-key") is False
+
+
+def test_unset_previous_key_is_ignored_and_missing_current_still_fails(monkeypatch):
+    monkeypatch.delenv("SEMANTICA_ALLOW_ANONYMOUS", raising=False)
+    monkeypatch.delenv("SEMANTICA_API_KEY_PREVIOUS", raising=False)
+    monkeypatch.setenv("SEMANTICA_API_KEY", "current-key")
+
+    assert is_valid_api_key("previous-key") is False
+
+    monkeypatch.delenv("SEMANTICA_API_KEY", raising=False)
+    assert is_valid_api_key("current-key") is False
+    assert is_valid_api_key("previous-key") is False
+
+
+def test_api_key_is_reread_from_the_environment(monkeypatch):
+    monkeypatch.delenv("SEMANTICA_ALLOW_ANONYMOUS", raising=False)
+    monkeypatch.delenv("SEMANTICA_API_KEY_PREVIOUS", raising=False)
+    monkeypatch.setenv("SEMANTICA_API_KEY", "first-key")
+    assert is_valid_api_key("first-key") is True
+
+    monkeypatch.setenv("SEMANTICA_API_KEY", "second-key")
+    assert is_valid_api_key("first-key") is False
+    assert is_valid_api_key("second-key") is True
+
+    monkeypatch.setenv("SEMANTICA_API_KEY_PREVIOUS", "first-key")
+    assert is_valid_api_key("first-key") is True
+    monkeypatch.delenv("SEMANTICA_API_KEY_PREVIOUS", raising=False)
+    assert is_valid_api_key("first-key") is False
 
 
 # ---------------------------------------------------------------------------
@@ -225,6 +274,18 @@ def test_websocket_accepts_connection_with_header_key(client, monkeypatch):
 
     with client.websocket_connect(
         "/ws/graph-updates", headers={"X-API-Key": "correct-key"}
+    ) as websocket:
+        ack = websocket.receive_json()
+    assert ack["event"] == "connection_ack"
+
+
+def test_websocket_accepts_previous_api_key_header(client, monkeypatch):
+    monkeypatch.delenv("SEMANTICA_ALLOW_ANONYMOUS", raising=False)
+    monkeypatch.setenv("SEMANTICA_API_KEY", "current-key")
+    monkeypatch.setenv("SEMANTICA_API_KEY_PREVIOUS", "previous-key")
+
+    with client.websocket_connect(
+        "/ws/graph-updates", headers={"x-api-key": "previous-key"}
     ) as websocket:
         ack = websocket.receive_json()
     assert ack["event"] == "connection_ack"

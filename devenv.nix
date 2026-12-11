@@ -11,6 +11,33 @@ let
   enginePort = 50751;
   pgPort = 5588;
   signalsRoot = "${builtins.getEnv "HOME"}/local/src/wxs/signals";
+  # One lab credential for both processes. Created only when the file is
+  # missing, so a restart does not rotate it. link(2) keeps the first key
+  # if both processes start before the file exists. Not exported from the
+  # nix env: the value must not land in devenv.nix, logs, or git.
+  provisionApiKey = ''
+    key_file="${config.devenv.root}/.devenv/state/semantica-api.key"
+    mkdir -p "$(dirname "$key_file")"
+    if [[ -e "$key_file" && ! -s "$key_file" ]]; then
+      rm -f "$key_file"
+    fi
+    if [[ ! -s "$key_file" ]]; then
+      tmp="$(mktemp "$(dirname "$key_file")/semantica-api.key.XXXXXX")"
+      python -c 'import secrets; print(secrets.token_urlsafe(32), end="")' > "$tmp"
+      if [[ -s "$tmp" ]]; then
+        chmod 600 "$tmp"
+        ln "$tmp" "$key_file" 2>/dev/null || true
+      fi
+      rm -f "$tmp"
+    fi
+    chmod 600 "$key_file"
+    SEMANTICA_API_KEY="$(<"$key_file")"
+    export SEMANTICA_API_KEY
+    if [[ -z "$SEMANTICA_API_KEY" ]]; then
+      echo "refusing to start without a lab API key" >&2
+      exit 1
+    fi
+  '';
 in
 {
   env.SEMANTICA_HOST = "0.0.0.0";
@@ -132,6 +159,7 @@ in
   # bytes / 122,589 triples. Link-prediction nodes stay under 50,000.
   processes.semantica = {
     exec = ''
+      ${provisionApiKey}
       export SEMANTICA_HOST="''${SEMANTICA_HOST:-0.0.0.0}"
       export SEMANTICA_PORT="''${SEMANTICA_PORT:-${toString httpPort}}"
       export SEMANTICA_DATABASE_URL="''${SEMANTICA_DATABASE_URL:-postgresql://''${PGHOST:-127.0.0.1}:''${PGPORT:-${toString pgPort}}/semantica}"
@@ -172,6 +200,7 @@ in
   # and the waffle reads this port from the peer-contract via Signals.
   processes.engine = {
     exec = ''
+      ${provisionApiKey}
       export SIGNALS_ADVERTISE_HOST="''${SIGNALS_ADVERTISE_HOST:-''${SIGNALS_LATTICE_HOST:-tinybox.dev.vista.zndx.org}}"
       export SIGNALS_ENGINE_BIND="''${SIGNALS_ENGINE_BIND:-0.0.0.0}"
       export SIGNALS_ENGINE_PORT="''${SIGNALS_ENGINE_PORT:-${toString enginePort}}"
