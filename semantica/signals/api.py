@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -60,6 +61,12 @@ def _headers() -> dict[str, str]:
         if value:
             headers[header] = value
     return headers
+
+
+def _qs(params: list[tuple[str, str]]) -> str:
+    if not params:
+        return ""
+    return "?" + urllib.parse.urlencode(params)
 
 
 def _truncate_utf8(text: str, limit: int = _STATUS_TEXT_LIMIT) -> str:
@@ -115,14 +122,25 @@ class SemanticaApi:
         path: str,
         payload: dict | None = None,
         timeout: float | None = None,
+        *,
+        headers: dict[str, str] | None = None,
     ) -> tuple[int, Any]:
         wait = self.timeout if timeout is None else timeout
         body = None if payload is None else json.dumps(payload).encode()
+        merged = _headers()
+        # A peer's invocation metadata wins over the process environment.
+        if headers:
+            for key, value in headers.items():
+                if value is None:
+                    continue
+                text = str(value).strip()
+                if text:
+                    merged[str(key)] = text
         request = urllib.request.Request(
             self.base + path,
             data=body,
             method=method,
-            headers=_headers(),
+            headers=merged,
         )
         try:
             with urllib.request.urlopen(request, timeout=wait) as response:
@@ -146,9 +164,171 @@ class SemanticaApi:
         )
         return body
 
-    def get_node(self, node_id: str) -> Any:
+    def get_node(self, node_id: str, *, headers: dict[str, str] | None = None) -> Any:
         quoted = urllib.request.quote(node_id, safe="")
-        _, body = self.call("GET", f"/api/graph/node?node_id={quoted}")
+        _, body = self.call("GET", f"/api/graph/node?node_id={quoted}", headers=headers)
+        return body
+
+    def list_nodes(
+        self,
+        *,
+        node_type: str | None = None,
+        search: str | None = None,
+        bbox: str | None = None,
+        skip: int | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
+        # Query key is type. node_type is ignored and the page is unfiltered.
+        params: list[tuple[str, str]] = []
+        if node_type is not None:
+            params.append(("type", node_type))
+        if search is not None:
+            params.append(("search", search))
+        if bbox is not None:
+            params.append(("bbox", bbox))
+        if skip is not None:
+            params.append(("skip", str(skip)))
+        if limit is not None:
+            params.append(("limit", str(limit)))
+        if cursor is not None:
+            params.append(("cursor", cursor))
+        _, body = self.call("GET", "/api/graph/nodes" + _qs(params), headers=headers)
+        return body
+
+    def list_edges(
+        self,
+        *,
+        edge_type: str | None = None,
+        source: str | None = None,
+        target: str | None = None,
+        skip: int | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
+        params: list[tuple[str, str]] = []
+        if edge_type is not None:
+            params.append(("type", edge_type))
+        if source is not None:
+            params.append(("source", source))
+        if target is not None:
+            params.append(("target", target))
+        if skip is not None:
+            params.append(("skip", str(skip)))
+        if limit is not None:
+            params.append(("limit", str(limit)))
+        if cursor is not None:
+            params.append(("cursor", cursor))
+        _, body = self.call("GET", "/api/graph/edges" + _qs(params), headers=headers)
+        return body
+
+    def get_neighbors(
+        self,
+        node_id: str,
+        *,
+        depth: int | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
+        quoted = urllib.parse.quote(node_id, safe="")
+        params: list[tuple[str, str]] = []
+        if depth is not None:
+            params.append(("depth", str(depth)))
+        _, body = self.call(
+            "GET",
+            f"/api/graph/node/{quoted}/neighbors" + _qs(params),
+            headers=headers,
+        )
+        return body
+
+    def find_path(
+        self,
+        source: str,
+        target: str,
+        *,
+        algorithm: str | None = None,
+        directed: bool | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
+        params = [("source", source), ("target", target)]
+        if algorithm is not None:
+            params.append(("algorithm", algorithm))
+        if directed is not None:
+            params.append(("directed", "true" if directed else "false"))
+        _, body = self.call("GET", "/api/graph/path" + _qs(params), headers=headers)
+        return body
+
+    def search_graph(
+        self,
+        query: str,
+        *,
+        limit: int | None = None,
+        node_type: str | None = None,
+        min_confidence: float | None = None,
+        tags: list[str] | None = None,
+        anchor_node: str | None = None,
+        max_hops: int | None = None,
+        rank_by: str | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
+        # min_semantic_similarity is declared on the HTTP model and never read.
+        filters: dict[str, Any] = {}
+        if node_type is not None:
+            filters["type"] = node_type
+        if min_confidence is not None:
+            filters["min_confidence"] = min_confidence
+        if tags:
+            filters["tags"] = list(tags)
+        payload: dict[str, Any] = {"query": query, "filters": filters}
+        if limit is not None:
+            payload["limit"] = limit
+        if anchor_node is not None:
+            payload["anchor_node"] = anchor_node
+        if max_hops is not None:
+            payload["max_hops"] = max_hops
+        if rank_by is not None:
+            payload["rank_by"] = rank_by
+        _, body = self.call("POST", "/api/graph/search", payload, headers=headers)
+        return body
+
+    def distance_matrix(
+        self,
+        node_ids: list[str],
+        *,
+        metric: str | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
+        payload: dict[str, Any] = {"node_ids": list(node_ids)}
+        if metric is not None:
+            payload["metric"] = metric
+        _, body = self.call(
+            "POST", "/api/graph/distance-matrix", payload, headers=headers
+        )
+        return body
+
+    def semantic_neighborhood(
+        self,
+        node_id: str,
+        *,
+        top_k: int | None = None,
+        min_similarity: float | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
+        params = [("node_id", node_id)]
+        if top_k is not None:
+            params.append(("top_k", str(top_k)))
+        if min_similarity is not None:
+            params.append(("min_similarity", str(min_similarity)))
+        _, body = self.call(
+            "GET",
+            "/api/graph/semantic-neighborhood" + _qs(params),
+            headers=headers,
+        )
+        return body
+
+    def graph_stats(self, *, headers: dict[str, str] | None = None) -> Any:
+        _, body = self.call("GET", "/api/graph/stats", headers=headers)
         return body
 
     def forward_chain(

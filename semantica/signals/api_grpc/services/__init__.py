@@ -1,1 +1,1 @@
-"""One module per proto service. An empty package registers nothing."""
+"""One module per proto service. Each module returns one NativeService."""
