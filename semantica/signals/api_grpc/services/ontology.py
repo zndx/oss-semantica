@@ -1,8 +1,9 @@
-"""Unary ``zndx.semantica.v1.Ontology`` RPCs.
+"""``zndx.semantica.v1.Ontology`` RPCs.
 
-Preview, Load, ValidateShacl, GenerateShacl, and ListShaclShapes stay on
-the generated base. The next PR owns those streams. GetGraph is an ordinary
-method so the registrar's heavy slot applies; this module does not take it.
+Preview, Load, and ValidateShacl read a client stream and post one body.
+The route fetches a URL and parses RDF. GetGraph and ValidateShacl are
+ordinary methods so the registrar's heavy slot applies; this module does
+not take it.
 """
 
 from __future__ import annotations
@@ -10,21 +11,29 @@ from __future__ import annotations
 from google.protobuf.json_format import MessageToDict
 
 from semantica.signals.api import SemanticaApi
+from semantica.signals.api_grpc.limits import shacl_deadline
 from semantica.signals.api_grpc.messages import (
     edge_from_http,
     fill,
     json_list,
     node_from_http,
 )
-from semantica.signals.api_grpc.upstream import call_upstream, query_string, quote_iri
+from semantica.signals.api_grpc.upstream import (
+    CallerRejected,
+    call_upstream,
+    caller_headers,
+    query_string,
+    quote_iri,
+)
 from semantica.signals.wire.zndx.semantica.v1 import ontology_pb2, ontology_pb2_grpc
 
 _SERVICE = "zndx.semantica.v1.Ontology"
 _PREFIX = "/api/ontology"
 
-# The only mutation list. SuggestAlignments computes and does not require a project.
+# SuggestAlignments computes and does not require a project. Preview neither.
 _MUTATIONS = frozenset(
     {
+        "Load",
         "Create",
         "Remove",
         "Toggle",
@@ -71,6 +80,11 @@ _PROPOSAL_TO_HTTP = {
     ontology_pb2.PROPOSAL_STATE_PUBLISHED: "published",
     ontology_pb2.PROPOSAL_STATE_REJECTED: "rejected",
 }
+# Unspecified is strict, the same default the HTTP model uses.
+_QUALITY_TO_HTTP = {
+    ontology_pb2.SHACL_QUALITY_STANDARD: "standard",
+    ontology_pb2.SHACL_QUALITY_STRICT: "strict",
+}
 
 
 def _invert(table: dict[int, str]) -> dict[str, int]:
@@ -96,7 +110,110 @@ _ENUMS = {
         "draft": ontology_pb2.VERSION_STATE_DRAFT,
         "published": ontology_pb2.VERSION_STATE_PUBLISHED,
     },
+    "ShaclStatus": {
+        "success": ontology_pb2.SHACL_STATUS_SUCCESS,
+        "unavailable": ontology_pb2.SHACL_STATUS_UNAVAILABLE,
+        "error": ontology_pb2.SHACL_STATUS_ERROR,
+    },
 }
+
+
+def _utf8(chunks: list[bytes]) -> str:
+    if not chunks:
+        return ""
+    return b"".join(chunks).decode("utf-8", errors="replace")
+
+
+def _peer_deadline(context) -> float | None:
+    remaining = getattr(context, "time_remaining", None)
+    if not callable(remaining):
+        return None
+    value = remaining()
+    if value is None:
+        return None
+    return float(value)
+
+
+def _preview_payload(messages) -> dict[str, object]:
+    url = ""
+    fmt = ""
+    chunks: list[bytes] = []
+    first = True
+    for message in messages:
+        if first:
+            if message.HasField("url"):
+                url = message.url
+            if message.HasField("format"):
+                fmt = message.format
+            first = False
+        if message.content:
+            chunks.append(message.content)
+    payload: dict[str, object] = {}
+    if url:
+        payload["url"] = url
+    text = _utf8(chunks)
+    if text:
+        payload["content"] = text
+    if fmt:
+        payload["format"] = fmt
+    return payload
+
+
+def _load_payload(messages) -> dict[str, object]:
+    url = ""
+    fmt = ""
+    name = ""
+    description = ""
+    tags: list[str] = []
+    chunks: list[bytes] = []
+    first = True
+    for message in messages:
+        if first:
+            if message.HasField("url"):
+                url = message.url
+            if message.HasField("format"):
+                fmt = message.format
+            if message.HasField("name"):
+                name = message.name
+            if message.HasField("description"):
+                description = message.description
+            if message.tags:
+                tags = list(message.tags)
+            first = False
+        if message.content:
+            chunks.append(message.content)
+    payload: dict[str, object] = {}
+    if url:
+        payload["url"] = url
+    text = _utf8(chunks)
+    if text:
+        payload["content"] = text
+    if fmt:
+        payload["format"] = fmt
+    if name:
+        payload["name"] = name
+    if description:
+        payload["description"] = description
+    if tags:
+        payload["tags"] = tags
+    return payload
+
+
+def _validate_payload(messages) -> dict[str, object]:
+    uri = ""
+    chunks: list[bytes] = []
+    first = True
+    for message in messages:
+        if first:
+            if message.HasField("uri"):
+                uri = message.uri
+            first = False
+        if message.shacl_turtle:
+            chunks.append(message.shacl_turtle)
+    payload: dict[str, object] = {"shacl_turtle": _utf8(chunks)}
+    if uri:
+        payload["uri"] = uri
+    return payload
 
 
 def _diff_json(diff) -> dict:
@@ -126,7 +243,14 @@ class OntologyService(ontology_pb2_grpc.OntologyServicer):
         self.api = api or SemanticaApi()
 
     def _call(
-        self, context, rpc: str, method: str, path: str, cap: float, payload=None
+        self,
+        context,
+        rpc: str,
+        method: str,
+        path: str,
+        cap: float,
+        payload=None,
+        timeout: float | None = None,
     ):
         _status, body = call_upstream(
             self.api,
@@ -138,6 +262,7 @@ class OntologyService(ontology_pb2_grpc.OntologyServicer):
             service=_SERVICE,
             rpc=rpc,
             require_project=rpc in _MUTATIONS,
+            timeout=timeout,
         )
         return body
 
@@ -171,6 +296,35 @@ class OntologyService(ontology_pb2_grpc.OntologyServicer):
             _HEAVY,
         )
         return self._rows(ontology_pb2.ListRegistryResponse(), "entries", body)
+
+    def Preview(self, request_iterator, context):
+        # The route fetches url. Posting it keeps 413 and 502 on that fetch.
+        body = self._call(
+            context,
+            "Preview",
+            "POST",
+            _PREFIX + "/preview",
+            _SLOW,
+            _preview_payload(request_iterator),
+        )
+        return self._obj(ontology_pb2.OntologyPreview(), body)
+
+    def Load(self, request_iterator, context):
+        # A missing project is INVALID_ARGUMENT and must not read or post the upload.
+        try:
+            caller_headers(context, require_project=True)
+        except CallerRejected:
+            self._call(context, "Load", "POST", _PREFIX + "/load", _SLOW)
+            return ontology_pb2.LoadResult()
+        body = self._call(
+            context,
+            "Load",
+            "POST",
+            _PREFIX + "/load",
+            _SLOW,
+            _load_payload(request_iterator),
+        )
+        return self._obj(ontology_pb2.LoadResult(), body)
 
     def Create(self, request, context):
         payload: dict[str, object] = {
@@ -349,6 +503,46 @@ class OntologyService(ontology_pb2_grpc.OntologyServicer):
             _HEAVY,
         )
         return self._obj(ontology_pb2.OntologyHealth(), body)
+
+    def GenerateShacl(self, request, context):
+        payload = {
+            "uri": request.uri,
+            "quality_tier": _QUALITY_TO_HTTP.get(request.quality_tier, "strict"),
+        }
+        body = self._call(
+            context,
+            "GenerateShacl",
+            "POST",
+            _PREFIX + "/shacl/generate",
+            _HEAVY,
+            payload,
+        )
+        return self._obj(ontology_pb2.ShaclGenerateResponse(), body)
+
+    def ListShaclShapes(self, request, context):
+        body = self._call(
+            context,
+            "ListShaclShapes",
+            "GET",
+            _PREFIX + "/shacl/shapes" + query_string({"uri": request.uri}),
+            _HEAVY,
+        )
+        return self._obj(ontology_pb2.ShaclShapesResponse(), body)
+
+    def ValidateShacl(self, request_iterator, context):
+        # The route stops at SEMANTICA_MAX_SHACL_TIMEOUT. With no peer
+        # deadline, wait that plus five seconds so its 200 error still arrives.
+        deadline = shacl_deadline(_peer_deadline(context))
+        body = self._call(
+            context,
+            "ValidateShacl",
+            "POST",
+            _PREFIX + "/shacl/validate",
+            deadline,
+            _validate_payload(request_iterator),
+            timeout=deadline,
+        )
+        return self._obj(ontology_pb2.ShaclValidationResponse(), body)
 
     def Remove(self, request, context):
         body = self._call(

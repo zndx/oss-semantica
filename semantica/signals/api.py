@@ -172,6 +172,7 @@ class SemanticaApi:
         payload: dict | None = None,
         timeout: float | None = None,
         headers: dict[str, str] | None = None,
+        body: bytes | None = None,
         *,
         data: bytes | None = None,
         content_type: str | None = None,
@@ -179,14 +180,12 @@ class SemanticaApi:
         caller_headers: dict[str, str] | None = None,
     ) -> tuple[int, Any]:
         wait = self.timeout if timeout is None else timeout
-        if data is not None:
-            body: bytes | None = data
-        elif payload is None:
-            body = None
-        else:
-            body = json.dumps(payload).encode()
-        # caller_headers is the PR 10 keyword. headers stays positional for
-        # ontology and the family overlay. A passed map wins over None.
+        # data wins, then a raw body (multipart uploads), then JSON.
+        sent = data if data is not None else body
+        if sent is None and payload is not None:
+            sent = json.dumps(payload).encode()
+        # caller_headers is the keyword path. headers stays positional.
+        # None keeps SEMANTICA_CALLER_*. A dict, including {}, does not.
         identity = caller_headers if caller_headers is not None else headers
         request_headers = _headers(identity)
         if content_type is not None:
@@ -195,7 +194,7 @@ class SemanticaApi:
             request_headers["Accept"] = "*/*"
         request = urllib.request.Request(
             self.base + path,
-            data=body,
+            data=sent,
             method=method,
             headers=request_headers,
         )

@@ -256,6 +256,9 @@ def call_upstream(
     service: str,
     rpc: str,
     require_project: bool,
+    body: bytes | None = None,
+    content_type: str | None = None,
+    timeout: float | None = None,
 ) -> tuple[int, Any]:
     """Call HTTP once. A refused GET may retry before the status line."""
     started = time.perf_counter()
@@ -270,15 +273,22 @@ def call_upstream(
                 headers.get("x-signals-project", ""),
                 headers.get("x-signals-agent", ""),
             )
-        timeout = http_timeout(context, cap)
+        if content_type:
+            headers["Content-Type"] = content_type
+        # An explicit wait (the SHACL peer deadline) is not shortened or capped.
+        wait = http_timeout(context, cap) if timeout is None else timeout
 
         def attempt():
+            extra = {}
+            if body is not None:
+                extra["body"] = body
             return api.call(
                 method,
                 path,
                 payload,
-                timeout=timeout,
+                timeout=wait,
                 headers=headers,
+                **extra,
             )
 
         try:

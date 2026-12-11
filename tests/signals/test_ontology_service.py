@@ -99,9 +99,9 @@ def test_each_module_returns_one_named_service():
         "GenerateShacl",
         "ListShaclShapes",
     ):
-        assert name not in OntologyService.__dict__
+        assert name in OntologyService.__dict__
     assert "GetGraph" in OntologyService.__dict__
-    assert "Import" not in VocabularyService.__dict__
+    assert "Import" in VocabularyService.__dict__
     assert "ListSchemes" in VocabularyService.__dict__
 
 
