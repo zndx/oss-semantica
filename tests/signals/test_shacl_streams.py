@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import urllib.request
 
 import pytest
@@ -414,6 +415,27 @@ def test_validate_deadline_is_the_env_plus_five_when_the_peer_set_none(monkeypat
         _Context(),
     )
     assert api.calls[0]["timeout"] == 605.0
+
+
+def test_unset_grpc_deadline_is_not_posted_to_urlopen(monkeypatch):
+    monkeypatch.delenv("SEMANTICA_MAX_SHACL_TIMEOUT", raising=False)
+    seen = []
+
+    def urlopen(request, timeout=None):
+        seen.append(timeout)
+        return _Response(json.dumps(_shacl_ok()).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    service = OntologyService(SemanticaApi("http://127.0.0.1:9"))
+    messages = [
+        ontology_pb2.ValidateShaclRequest(shacl_turtle=b"@prefix sh: <urn:x> .")
+    ]
+    sentinel = 9.223372035057801e18
+    service.ValidateShacl(messages, _Context(remaining=sentinel))
+    assert seen[0] == 20.0
+    assert seen[0] != sentinel
+    service.ValidateShacl(messages, _Context(remaining=12.0))
+    assert seen[1] == 12.0
 
 
 def test_validate_peer_deadline_is_not_shrunk_or_capped():

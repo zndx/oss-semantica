@@ -124,16 +124,6 @@ def _utf8(chunks: list[bytes]) -> str:
     return b"".join(chunks).decode("utf-8", errors="replace")
 
 
-def _peer_deadline(context) -> float | None:
-    remaining = getattr(context, "time_remaining", None)
-    if not callable(remaining):
-        return None
-    value = remaining()
-    if value is None:
-        return None
-    return float(value)
-
-
 def _preview_payload(messages) -> dict[str, object]:
     url = ""
     fmt = ""
@@ -530,9 +520,14 @@ class OntologyService(ontology_pb2_grpc.OntologyServicer):
         return self._obj(ontology_pb2.ShaclShapesResponse(), body)
 
     def ValidateShacl(self, request_iterator, context):
-        # The route stops at SEMANTICA_MAX_SHACL_TIMEOUT. With no peer
-        # deadline, wait that plus five seconds so its 200 error still arrives.
-        deadline = shacl_deadline(_peer_deadline(context))
+        # No deadline is None. gRPC also reports it as ~2**63 seconds, and
+        # socket.settimeout overflows above 2**31-1. The route stops at
+        # SEMANTICA_MAX_SHACL_TIMEOUT; wait that plus five seconds so its
+        # 200 error still arrives.
+        remaining = context.time_remaining()
+        if remaining is None or remaining > 2**31 - 1:
+            remaining = None
+        deadline = shacl_deadline(remaining)
         body = self._call(
             context,
             "ValidateShacl",
