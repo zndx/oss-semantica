@@ -122,25 +122,24 @@ class SemanticaApi:
         path: str,
         payload: dict | None = None,
         timeout: float | None = None,
-        *,
         headers: dict[str, str] | None = None,
     ) -> tuple[int, Any]:
         wait = self.timeout if timeout is None else timeout
         body = None if payload is None else json.dumps(payload).encode()
-        merged = _headers()
-        # A peer's invocation metadata wins over the process environment.
-        if headers:
-            for key, value in headers.items():
-                if value is None:
-                    continue
-                text = str(value).strip()
-                if text:
-                    merged[str(key)] = text
+        # Peer metadata overlays the process environment. A lattice servicer
+        # passes the invocation values, and those must win over SEMANTICA_CALLER_*.
+        sent = _headers()
+        for key, value in (headers or {}).items():
+            if value is None:
+                continue
+            text = str(value).strip()
+            if text:
+                sent[key] = text
         request = urllib.request.Request(
             self.base + path,
             data=body,
             method=method,
-            headers=merged,
+            headers=sent,
         )
         try:
             with urllib.request.urlopen(request, timeout=wait) as response:

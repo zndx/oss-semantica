@@ -211,9 +211,16 @@ def test_registrar_appends_one_value_and_skips_a_broken_import(monkeypatch, capl
     assert "broken" in caplog.text
 
 
-def test_graph_module_is_discovered_as_one_service():
+def test_each_landed_module_is_one_service():
     found = semantica_api()
-    assert [item.full_name for item in found] == ["zndx.semantica.v1.Graph"]
+    names = sorted(service.full_name for service in found)
+    assert names == [
+        "zndx.semantica.v1.Decisions",
+        "zndx.semantica.v1.Graph",
+    ]
+    assert names.count("zndx.semantica.v1.Decisions") == 1
+    for service in found:
+        assert not isinstance(service, (list, tuple))
 
 
 def test_fifth_heavy_call_is_exhausted_and_other_methods_are_not():
@@ -401,16 +408,15 @@ def test_lattice_api_zero_keeps_agents_and_advertises_no_semantica_service(monke
     assert not any(name.startswith("zndx.semantica.v1") for name in names)
 
 
-def test_graph_service_is_advertised_and_the_host_starts(monkeypatch):
+def test_landed_services_advertise_on_startup(monkeypatch):
     _clear_lattice_env(monkeypatch)
     monkeypatch.delenv("SEMANTICA_LATTICE_API", raising=False)
-    found = semantica_api()
-    assert [item.full_name for item in found] == ["zndx.semantica.v1.Graph"]
     native = lattice_native()
-    assert [item.full_name for item in native] == [
-        "zndx.agent.v1.Agents",
+    assert native[0].full_name == "zndx.agent.v1.Agents"
+    assert {item.full_name for item in native[1:]} == {
+        "zndx.semantica.v1.Decisions",
         "zndx.semantica.v1.Graph",
-    ]
+    }
     engine = _serve(native)
     try:
         names = _advertised(engine)
@@ -418,4 +424,5 @@ def test_graph_service_is_advertised_and_the_host_starts(monkeypatch):
     finally:
         engine.stop()
     assert "zndx.agent.v1.Agents" in names
+    assert "zndx.semantica.v1.Decisions" in names
     assert "zndx.semantica.v1.Graph" in names
