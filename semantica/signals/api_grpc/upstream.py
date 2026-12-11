@@ -89,13 +89,10 @@ def http_timeout(context, cap: float) -> float:
     remaining = getattr(context, "time_remaining", None)
     if not callable(remaining):
         return cap
-    try:
-        value = remaining()
-    except Exception:
-        return cap
+    value = remaining()
     if value is None:
         return cap
-    return max(1.0, min(float(value) - 5.0, cap))
+    return max(1.0, min(value - 5.0, cap))
 
 
 def _count(mapped, rpc: str) -> None:
