@@ -44,6 +44,21 @@ class Caller:
         }
 
 
+def _nonempty(value: Any) -> str:
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
+def _metadata_over_kwargs(metadata: dict, extra: dict, header: str, field: str) -> str:
+    # A non-empty invocation metadata value wins. Kwargs fill the caller only
+    # when that header was not sent, so a scripted test that sets kwargs still works.
+    chosen = _nonempty(metadata.get(header))
+    if chosen:
+        return chosen
+    return _nonempty(extra.get(field))
+
+
 def caller_from(request, context) -> Caller:
     metadata = {}
     for item in context.invocation_metadata() or []:
@@ -57,11 +72,13 @@ def caller_from(request, context) -> Caller:
             parsed = {}
         if isinstance(parsed, dict):
             extra = parsed
-    project = str(extra.get("caller_project") or metadata.get("x-signals-project") or "")
-    agent = str(extra.get("caller_agent") or metadata.get("x-signals-agent") or "")
     return Caller(
-        project=project,
-        agent=agent,
+        project=_metadata_over_kwargs(
+            metadata, extra, "x-signals-project", "caller_project"
+        ),
+        agent=_metadata_over_kwargs(
+            metadata, extra, "x-signals-agent", "caller_agent"
+        ),
         run_id=str(getattr(request, "run_id", "") or "") or str(uuid.uuid4()),
         tx_id=str(getattr(request, "tx_id", "") or ""),
         reason=str(getattr(request, "reason", "") or ""),

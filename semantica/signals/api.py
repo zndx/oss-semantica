@@ -19,11 +19,44 @@ def http_base() -> str:
     return (os.environ.get("SEMANTICA_HTTP_URL") or "http://127.0.0.1:8070").rstrip("/")
 
 
+# Caller attribute, JSON field, HTTP header, child-process environment.
+CALLER_FIELDS = (
+    ("project", "caller_project", "x-signals-project", "SEMANTICA_CALLER_PROJECT"),
+    ("agent", "caller_agent", "x-signals-agent", "SEMANTICA_CALLER_AGENT"),
+    ("run_id", "run_id", "x-signals-run-id", "SEMANTICA_CALLER_RUN_ID"),
+    ("tx_id", "tx_id", "x-signals-tx-id", "SEMANTICA_CALLER_TX_ID"),
+)
+
+
+def caller_body_from_environ() -> dict[str, str]:
+    """JSON fields for the caller identity in this process environment."""
+    body: dict[str, str] = {}
+    for _attr, field, _header, env_name in CALLER_FIELDS:
+        value = (os.environ.get(env_name) or "").strip()
+        if value:
+            body[field] = value
+    return body
+
+
+def caller_environ(caller: Any) -> dict[str, str]:
+    """Environment entries for the metadata-winning caller, omitting blanks."""
+    env: dict[str, str] = {}
+    for attr, _field, _header, env_name in CALLER_FIELDS:
+        value = str(getattr(caller, attr, "") or "").strip()
+        if value:
+            env[env_name] = value
+    return env
+
+
 def _headers() -> dict[str, str]:
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     key = (os.environ.get("SEMANTICA_API_KEY") or "").strip()
     if key:
         headers["X-API-Key"] = key
+    for _attr, _field, header, env_name in CALLER_FIELDS:
+        value = (os.environ.get(env_name) or "").strip()
+        if value:
+            headers[header] = value
     return headers
 
 

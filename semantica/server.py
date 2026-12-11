@@ -27,6 +27,7 @@ try:
     from .explorer.session import GraphSession
     from .explorer.ws import ConnectionManager, install_graph_updates_websocket
     from .explorer.dependencies import (
+        CallerStampMiddleware,
         anonymous_access_allowed,
         get_expected_api_key,
         login_realm,
@@ -128,6 +129,9 @@ app.add_middleware(
 if EXPLORER_AVAILABLE:
     install_login_routes(app)
     install_graph_updates_websocket(app, _cors_origins)
+    # Inside the security middleware: that BaseHTTPMiddleware runs the rest
+    # of the stack in a child task, and the stamp has to be set on that task.
+    app.add_middleware(CallerStampMiddleware)
 
 
 # --- Security response headers -------------------------------------

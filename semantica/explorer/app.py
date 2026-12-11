@@ -17,6 +17,7 @@ from .. import __version__
 from ..context.agent_memory import AgentMemory
 from ..context.context_graph import ContextGraph
 from .dependencies import (
+    CallerStampMiddleware,
     anonymous_access_allowed,
     get_expected_api_key,
     login_realm,
@@ -148,6 +149,7 @@ def create_app(
         allow_headers=["Content-Type", "Authorization", "X-API-Key"],
         max_age=600,
     )
+    app.add_middleware(CallerStampMiddleware)
 
     import logging as _logging
     _logger = _logging.getLogger(__name__)

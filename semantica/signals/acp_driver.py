@@ -132,7 +132,7 @@ class GrokSubscriptionDriver:
                         name="semantica",
                         command=python,
                         args=["-m", "semantica.signals.tool_server"],
-                        env=_mcp_env(env),
+                        env=_mcp_env(env, caller),
                     )
                 ],
             )
@@ -152,8 +152,10 @@ class GrokSubscriptionDriver:
         return events
 
 
-def _mcp_env(env: dict[str, str]):
+def _mcp_env(env: dict[str, str], caller: Caller):
     from acp.schema import EnvVariable
+
+    from semantica.signals.api import caller_environ
 
     names = (
         "SEMANTICA_HTTP_URL",
@@ -166,7 +168,10 @@ def _mcp_env(env: dict[str, str]):
         "LD_LIBRARY_PATH",
         "VIRTUAL_ENV",
     )
-    return [EnvVariable(name=name, value=env[name]) for name in names if env.get(name)]
+    values = {name: env[name] for name in names if env.get(name)}
+    # Caller wins over a stale parent value of the same name.
+    values.update(caller_environ(caller))
+    return [EnvVariable(name=name, value=value) for name, value in values.items()]
 
 
 def _prompt(request, caller: Caller, thinking_peer: str, decision_id: str) -> str:

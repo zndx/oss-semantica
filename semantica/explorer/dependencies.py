@@ -7,10 +7,11 @@ authentication on protected routes. WebSocket manager access is handled
 directly via ``app.state.ws_manager``.
 """
 
+import contextvars
 import hmac
 import os
 import time
-from typing import Optional
+from typing import Dict, Optional
 
 from fastapi import Request, HTTPException, Security, status
 from fastapi.security.api_key import APIKeyHeader
@@ -119,6 +120,56 @@ def client_authenticated(request: Request, api_key: Optional[str] = None) -> boo
     if session_username(request):
         return True
     return _spnego_username(request) is not None
+
+
+# Header name -> property key written by the mutation bridge.
+_CALLER_HEADERS = {
+    "x-signals-project": "caller_project",
+    "x-signals-agent": "caller_agent",
+    "x-signals-run-id": "run_id",
+    "x-signals-tx-id": "tx_id",
+}
+
+caller_stamp: contextvars.ContextVar[Optional[Dict[str, str]]] = contextvars.ContextVar(
+    "semantica_caller_stamp",
+    default=None,
+)
+
+
+def current_caller_stamp() -> Dict[str, str]:
+    """Caller keys captured for the request currently running, if any."""
+    return caller_stamp.get() or {}
+
+
+class CallerStampMiddleware:
+    """Stash lattice caller headers for the mutation bridge.
+
+    The bridge runs on the worker that writes the graph, not on the request
+    task. Reads do not require these headers. An empty capture is set on
+    every HTTP request so a missing header cannot inherit another task's stamp.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        found: Dict[str, str] = {}
+        for raw_name, raw_value in scope.get("headers") or ():
+            name = raw_name.decode("latin-1").lower()
+            key = _CALLER_HEADERS.get(name)
+            if key is None or key in found:
+                continue
+            value = raw_value.decode("latin-1").strip()
+            if value:
+                found[key] = value
+        token = caller_stamp.set(found)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            caller_stamp.reset(token)
 
 
 def require_auth(

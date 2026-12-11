@@ -11,7 +11,9 @@ import json
 import os
 import sys
 
-from semantica.signals.api import SemanticaApi
+from semantica.signals.api import CALLER_FIELDS, SemanticaApi, caller_body_from_environ
+
+_CALLER_ARGUMENT_KEYS = {field for _attr, field, _header, _env in CALLER_FIELDS}
 
 
 def _tools() -> list[dict]:
@@ -66,7 +68,7 @@ def _tools() -> list[dict]:
         },
         {
             "name": "record_decision",
-            "description": "Store a decision. Include caller_project, run_id, and tx_id when you have them.",
+            "description": "Store a decision on the Explorer graph.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -77,10 +79,6 @@ def _tools() -> list[dict]:
                     "confidence": {"type": "number"},
                     "caused_by": {"type": "string"},
                     "relationship": {"type": "string"},
-                    "caller_project": {"type": "string"},
-                    "caller_agent": {"type": "string"},
-                    "run_id": {"type": "string"},
-                    "tx_id": {"type": "string"},
                     "policy_id": {"type": "string"},
                     "policy_result": {"type": "string"},
                 },
@@ -156,7 +154,14 @@ def _call(api: SemanticaApi, name: str, arguments: dict) -> dict:
             arguments["content"], arguments.get("format") or "turtle", arguments.get("name") or "ingested"
         )
     if name == "record_decision":
-        payload = dict(arguments)
+        # The model does not choose the lattice caller. The child environment
+        # was filled from the metadata-winning Caller, and that is what is posted.
+        payload = {
+            key: value
+            for key, value in dict(arguments).items()
+            if key not in _CALLER_ARGUMENT_KEYS
+        }
+        payload.update(caller_body_from_environ())
         payload.setdefault("decision_maker", "acp/grok-build")
         return api.record_decision(payload)
     if name == "link_decisions":
