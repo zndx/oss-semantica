@@ -211,13 +211,27 @@ def test_registrar_appends_one_value_and_skips_a_broken_import(monkeypatch, capl
     assert "broken" in caplog.text
 
 
+def test_empty_services_package_discovers_nothing(monkeypatch):
+    # Family modules now live in the package. Emptiness is the iterator.
+    monkeypatch.setattr(
+        "semantica.signals.api_grpc.registry.iter_modules",
+        lambda path, prefix="": [],
+    )
+    assert semantica_api() == ()
+
+
 def test_each_landed_module_is_one_service():
     found = semantica_api()
     names = sorted(service.full_name for service in found)
     assert names == [
+        "zndx.semantica.v1.Analytics",
+        "zndx.semantica.v1.Annotations",
         "zndx.semantica.v1.Decisions",
+        "zndx.semantica.v1.Enrichment",
         "zndx.semantica.v1.Graph",
+        "zndx.semantica.v1.Memories",
         "zndx.semantica.v1.Ontology",
+        "zndx.semantica.v1.Temporal",
         "zndx.semantica.v1.Vocabulary",
     ]
     assert names.count("zndx.semantica.v1.Decisions") == 1
@@ -410,15 +424,42 @@ def test_lattice_api_zero_keeps_agents_and_advertises_no_semantica_service(monke
     assert not any(name.startswith("zndx.semantica.v1") for name in names)
 
 
+def test_empty_services_directory_does_not_crash_host_startup(monkeypatch):
+    _clear_lattice_env(monkeypatch)
+    monkeypatch.delenv("SEMANTICA_LATTICE_API", raising=False)
+    # Landed modules are a separate test. This one is the empty directory.
+    monkeypatch.setattr(
+        "semantica.signals.api_grpc.registry.iter_modules",
+        lambda path, prefix="": [],
+    )
+    assert semantica_api() == ()
+    native = lattice_native()
+    assert len(native) == 1
+    assert native[0].full_name == "zndx.agent.v1.Agents"
+    engine = _serve(native)
+    try:
+        names = _advertised(engine)
+        assert engine.bound_port
+    finally:
+        engine.stop()
+    assert "zndx.agent.v1.Agents" in names
+    assert not any(name.startswith("zndx.semantica.v1") for name in names)
+
+
 def test_landed_services_advertise_on_startup(monkeypatch):
     _clear_lattice_env(monkeypatch)
     monkeypatch.delenv("SEMANTICA_LATTICE_API", raising=False)
     native = lattice_native()
     assert native[0].full_name == "zndx.agent.v1.Agents"
     assert {item.full_name for item in native[1:]} == {
+        "zndx.semantica.v1.Analytics",
+        "zndx.semantica.v1.Annotations",
         "zndx.semantica.v1.Decisions",
+        "zndx.semantica.v1.Enrichment",
         "zndx.semantica.v1.Graph",
+        "zndx.semantica.v1.Memories",
         "zndx.semantica.v1.Ontology",
+        "zndx.semantica.v1.Temporal",
         "zndx.semantica.v1.Vocabulary",
     }
     engine = _serve(native)
@@ -439,9 +480,14 @@ def test_landed_services_advertise_on_startup(monkeypatch):
     finally:
         engine.stop()
     assert "zndx.agent.v1.Agents" in names
+    assert "zndx.semantica.v1.Analytics" in names
+    assert "zndx.semantica.v1.Annotations" in names
     assert "zndx.semantica.v1.Decisions" in names
+    assert "zndx.semantica.v1.Enrichment" in names
     assert "zndx.semantica.v1.Graph" in names
+    assert "zndx.semantica.v1.Memories" in names
     assert "zndx.semantica.v1.Ontology" in names
+    assert "zndx.semantica.v1.Temporal" in names
     assert "zndx.semantica.v1.Vocabulary" in names
     methods = {
         method.name

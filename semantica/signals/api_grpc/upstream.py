@@ -1,14 +1,18 @@
-"""One HTTP call for a family method, with the shared error mapper."""
+"""HTTP call shared by family servicers. Not itself a registered service."""
 
 from __future__ import annotations
 
 import logging
 import time
-import urllib.parse
 from typing import Any
+import urllib.parse
+from urllib.parse import urlencode
 
 import grpc
+from google.protobuf.json_format import ParseDict
+from google.protobuf.struct_pb2 import Struct
 
+from semantica.signals.api import use_caller_headers
 from semantica.signals.api_grpc.errors import map_upstream, may_retry
 from semantica.signals.api_grpc.metrics import (
     latency_ms,
@@ -19,6 +23,146 @@ from semantica.signals.api_grpc.metrics import (
 )
 
 log = logging.getLogger("semantica.signals.api_grpc")
+
+_CALLER_HEADERS = (
+    "x-signals-project",
+    "x-signals-agent",
+    "x-signals-run-id",
+    "x-signals-tx-id",
+)
+_PROJECT_MAX = 200
+_AGENT_MAX = 200
+_ID_MAX = 80
+
+
+def invocation_metadata(context) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for item in context.invocation_metadata() or []:
+        found[str(item[0]).lower()] = str(item[1])
+    return found
+
+
+def project_problem(meta: dict[str, str]) -> str | None:
+    """Missing or oversized caller metadata on a mutation. None when it is usable."""
+    project = meta.get("x-signals-project", "").strip()
+    if not project:
+        return "x-signals-project is required"
+    if len(project) > _PROJECT_MAX:
+        return "x-signals-project exceeds 200 characters"
+    if len(meta.get("x-signals-agent", "").strip()) > _AGENT_MAX:
+        return "x-signals-agent exceeds 200 characters"
+    if len(meta.get("x-signals-run-id", "").strip()) > _ID_MAX:
+        return "x-signals-run-id exceeds 80 characters"
+    if len(meta.get("x-signals-tx-id", "").strip()) > _ID_MAX:
+        return "x-signals-tx-id exceeds 80 characters"
+    return None
+
+
+def require_project(context, service: str, rpc: str) -> None:
+    """Stop a mutation that has no usable project before any HTTP call."""
+    started = time.monotonic()
+    problem = project_problem(invocation_metadata(context))
+    if problem is None:
+        return
+    _observe(service, rpc, grpc.StatusCode.INVALID_ARGUMENT, started)
+    context.abort(grpc.StatusCode.INVALID_ARGUMENT, problem)
+
+
+def caller_overlay(meta: dict[str, str]) -> dict[str, str]:
+    overlay: dict[str, str] = {}
+    for key in _CALLER_HEADERS:
+        value = meta.get(key, "").strip()
+        if value:
+            overlay[key] = value
+    return overlay
+
+
+def http_timeout(context, cap: float) -> float:
+    """Peer deadline wins, minus 5 s, and never above the route class cap."""
+    ask = getattr(context, "time_remaining", None)
+    remaining = None
+    if callable(ask):
+        try:
+            remaining = float(ask())
+        except Exception:
+            remaining = None
+    if remaining is None or remaining != remaining:
+        return cap
+    return max(1.0, min(remaining - 5.0, cap))
+
+
+def with_query(path: str, params: list[tuple[str, str]]) -> str:
+    if not params:
+        return path
+    return path + "?" + urlencode(params)
+
+
+def as_struct(value: dict) -> Struct:
+    struct = Struct()
+    ParseDict(value, struct)
+    return struct
+
+
+def as_dict(body: Any) -> dict:
+    return body if isinstance(body, dict) else {}
+
+
+def call_http(
+    api,
+    context,
+    *,
+    service: str,
+    rpc: str,
+    method: str,
+    path: str,
+    payload: dict | None = None,
+    cap: float,
+) -> tuple[int, Any]:
+    """One upstream call. 2xx returns ``(status, body)``. Other failures abort."""
+    meta = invocation_metadata(context)
+    project = meta.get("x-signals-project", "").strip()
+    agent = meta.get("x-signals-agent", "").strip()
+    if project or agent:
+        log.info(
+            "lattice caller project=%s agent=%s rpc=%s/%s",
+            project,
+            agent,
+            service,
+            rpc,
+        )
+    started = time.monotonic()
+    timeout = http_timeout(context, cap)
+    try:
+        # Always bind, even when empty, so a peer call cannot inherit the child env.
+        with use_caller_headers(caller_overlay(meta)):
+            status, body = _with_retry(api, method, path, payload, timeout)
+    except Exception as exc:
+        mapped = map_upstream(exc)
+        _observe(service, rpc, mapped.code, started)
+        context.abort(mapped.code, mapped.message)
+        raise RuntimeError(mapped.message) from exc
+    _observe(service, rpc, grpc.StatusCode.OK, started)
+    return status, body
+
+
+def _with_retry(api, method: str, path: str, payload: dict | None, timeout: float):
+    try:
+        return api.call(method, path, payload, timeout)
+    except Exception as exc:
+        if not may_retry(method, exc):
+            raise
+        return api.call(method, path, payload, timeout)
+
+
+def _observe(service: str, rpc: str, code: grpc.StatusCode, started: float) -> None:
+    requests_total.inc(service=service, method=rpc, code=code.name)
+    latency_ms.observe((time.monotonic() - started) * 1000.0)
+    if code == grpc.StatusCode.UNAVAILABLE:
+        upstream_unavailable_total.inc()
+    elif code == grpc.StatusCode.UNAUTHENTICATED:
+        unauthenticated_total.inc()
+    elif code == grpc.StatusCode.RESOURCE_EXHAUSTED:
+        resource_exhausted_total.inc(method=rpc)
 
 # HTTP field caps from RecordDecisionRequest and the caller-metadata rules.
 _LIMITS = {
@@ -78,21 +222,6 @@ def caller_headers(context, *, require_project: bool) -> dict[str, str]:
     if require_project and "x-signals-project" not in headers:
         raise CallerRejected("x-signals-project is required")
     return headers
-
-
-def http_timeout(context, cap: float) -> float:
-    """Peer deadline wins, minus 5 s, and never above the route cap.
-
-    A deadline under 6 s still gets a 1 s timeout so the call can fail
-    with a status instead of a zero wait.
-    """
-    remaining = getattr(context, "time_remaining", None)
-    if not callable(remaining):
-        return cap
-    value = remaining()
-    if value is None:
-        return cap
-    return max(1.0, min(value - 5.0, cap))
 
 
 def _count(mapped, rpc: str) -> None:

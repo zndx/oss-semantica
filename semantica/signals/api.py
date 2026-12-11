@@ -8,11 +8,13 @@ login cookie is not available to the engine.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import os
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 from typing import Any
 
 _STATUS_TEXT_LIMIT = 1024
@@ -51,15 +53,45 @@ def caller_environ(caller: Any) -> dict[str, str]:
     return env
 
 
+# None means "use the process environment", which is the MCP child path.
+# A dict, including an empty one, is one peer RPC and must not inherit that env.
+_request_caller: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(
+    "semantica_api_caller_headers",
+    default=None,
+)
+
+_CALLER_HEADER_NAMES = {header for _attr, _field, header, _env in CALLER_FIELDS}
+
+
+@contextmanager
+def use_caller_headers(headers: dict[str, str]):
+    """Bind this RPC's caller headers. An empty dict still suppresses the env."""
+    token = _request_caller.set(headers)
+    try:
+        yield
+    finally:
+        _request_caller.reset(token)
+
+
 def _headers() -> dict[str, str]:
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     key = (os.environ.get("SEMANTICA_API_KEY") or "").strip()
     if key:
         headers["X-API-Key"] = key
-    for _attr, _field, header, env_name in CALLER_FIELDS:
-        value = (os.environ.get(env_name) or "").strip()
-        if value:
-            headers[header] = value
+    overlay = _request_caller.get()
+    if overlay is None:
+        for _attr, _field, header, env_name in CALLER_FIELDS:
+            value = (os.environ.get(env_name) or "").strip()
+            if value:
+                headers[header] = value
+        return headers
+    # A peer must not replace the service key through this overlay.
+    for header, value in overlay.items():
+        if header not in _CALLER_HEADER_NAMES:
+            continue
+        text = str(value or "").strip()
+        if text:
+            headers[header] = text
     return headers
 
 
