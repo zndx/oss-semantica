@@ -439,6 +439,94 @@ def test_a_node_over_the_frame_fails_that_stream(upstream, monkeypatch):
     assert resource_exhausted_total.value(method="ListNodes") == 1
 
 
+def test_pending_chunk_is_yielded_before_an_oversized_node_fails(upstream, monkeypatch):
+    reset_metrics()
+    small = graph_service.node_from_json(
+        {"id": "ok", "type": "t", "content": "a", "properties": {}}
+    )
+    big = graph_service.node_from_json(
+        {"id": "fat", "type": "t", "content": "x" * 8000, "properties": {}}
+    )
+    header = {
+        "total": 2,
+        "skip": 0,
+        "limit": 2,
+        "next_cursor": "",
+        "has_more": False,
+    }
+    packed = graph_service._pack_chunk([small], header)
+    # Equality still fits. The next node alone is past this frame.
+    assert big.ByteSize() > packed.ByteSize()
+    monkeypatch.setattr(graph_service, "_FRAME_BYTES", packed.ByteSize())
+    upstream.state["handler"] = lambda method, path, body, headers: (
+        200,
+        {
+            "nodes": [
+                {"id": "ok", "type": "t", "content": "a", "properties": {}},
+                {"id": "fat", "type": "t", "content": "x" * 8000, "properties": {}},
+            ],
+            "total": 2,
+            "skip": 0,
+            "limit": 2,
+            "next_cursor": None,
+            "has_more": False,
+        },
+    )
+    stream = _servicer(upstream).ListNodes(
+        graph_pb2.ListNodesRequest(limit=2), _Context()
+    )
+    first = next(stream)
+    assert first.page_header is True
+    assert first.total == 2
+    assert [node.id for node in first.nodes] == ["ok"]
+    with pytest.raises(_Abort) as err:
+        list(stream)
+    assert err.value.code == grpc.StatusCode.RESOURCE_EXHAUSTED
+    assert err.value.details == "node exceeds the 64 MiB frame"
+    assert resource_exhausted_total.value(method="ListNodes") == 1
+
+
+def test_vector_keys_move_only_after_coercion(upstream):
+    upstream.state["handler"] = lambda method, path, body, headers: (
+        200,
+        {
+            "id": "n",
+            "type": "t",
+            "content": "c",
+            "properties": {
+                "embedding": ["0.5", "1"],
+                "vector": ["not-a-number"],
+            },
+        },
+    )
+    node = _servicer(upstream).GetNode(
+        graph_pb2.GetNodeRequest(node_id="n"), _Context()
+    )
+    assert list(node.vectors["embedding"].values) == pytest.approx([0.5, 1.0])
+    assert "embedding" not in node.properties
+    assert list(node.properties["vector"]) == ["not-a-number"]
+
+
+def test_neighbor_hop_zero_stays_zero(upstream):
+    upstream.state["handler"] = lambda method, path, body, headers: (
+        200,
+        [
+            {
+                "id": "b",
+                "type": "t",
+                "content": "c",
+                "relationship": "rel",
+                "weight": 1,
+                "hop": 0,
+            }
+        ],
+    )
+    response = _servicer(upstream).GetNeighbors(
+        graph_pb2.GetNeighborsRequest(node_id="a"), _Context()
+    )
+    assert response.neighbors[0].hop == 0
+
+
 def test_remaining_reads_use_the_query_routes(upstream):
     def handler(method, path, body, headers):
         if path.startswith("/api/graph/edges"):

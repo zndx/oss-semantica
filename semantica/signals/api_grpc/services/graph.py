@@ -28,7 +28,6 @@ from semantica.signals.wire.zndx.semantica.v1 import (
 
 log = logging.getLogger("semantica.signals.api_grpc")
 
-# session.get_cached_embeddings. Outbound only; no RPC accepts a Node body.
 VECTOR_KEYS = (
     "embedding",
     "embeddings",
@@ -104,13 +103,14 @@ def _coerce_vector(value: Any) -> list[float] | None:
             if nested is not None:
                 return nested
         return None
-    if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple)):
+    if not isinstance(value, (list, tuple)):
         return None
     vector: list[float] = []
     for item in value:
-        if isinstance(item, bool) or not isinstance(item, (int, float)):
+        try:
+            vector.append(float(item))
+        except (TypeError, ValueError):
             return None
-        vector.append(float(item))
     return vector or None
 
 
@@ -121,7 +121,6 @@ def _as_struct(data: dict) -> Struct:
 
 
 def node_from_json(raw: Any) -> types_pb2.Node:
-    """Move the seven embedding keys out of properties into packed vectors."""
     if not isinstance(raw, dict):
         raw = {}
     properties = raw.get("properties")
@@ -133,9 +132,11 @@ def node_from_json(raw: Any) -> types_pb2.Node:
     for key in VECTOR_KEYS:
         if key not in properties:
             continue
-        vector = _coerce_vector(properties.pop(key))
-        if vector is not None:
-            vectors[key] = vector
+        vector = _coerce_vector(properties.get(key))
+        if vector is None:
+            continue
+        properties.pop(key)
+        vectors[key] = vector
     node = types_pb2.Node(
         id=str(raw.get("id") or ""),
         type=str(raw.get("type") or ""),
@@ -207,7 +208,6 @@ def _pack_chunk(nodes: list[types_pb2.Node], header: dict[str, Any] | None):
 def iter_node_chunks(
     nodes: list[types_pb2.Node], header: dict[str, Any]
 ) -> Iterator[graph_pb2.ListNodesChunk]:
-    """Split one HTTP page. A later oversized node does not reject earlier ones."""
     pending: list[types_pb2.Node] = []
     headed = True
 
@@ -216,8 +216,6 @@ def iter_node_chunks(
         chunk = _pack_chunk(pending, header if headed else None)
         pending = []
         headed = False
-        if chunk.ByteSize() > _FRAME_BYTES:
-            raise _FrameTooLarge()
         return chunk
 
     if not nodes:
@@ -225,19 +223,18 @@ def iter_node_chunks(
         return
 
     for node in nodes:
-        # Checked as the node is reached, not as a page-wide refusal.
         if node.ByteSize() > _FRAME_BYTES:
+            # The open chunk already fits. Yield it before this node fails the stream.
+            if pending:
+                yield flush()
             raise _FrameTooLarge()
         if pending:
             trial = _pack_chunk(pending + [node], header if headed else None)
-            if (
-                len(pending) >= _CHUNK_NODES
-                or trial.ByteSize() >= _CHUNK_BYTES
-                or trial.ByteSize() > _FRAME_BYTES
-            ):
+            if trial.ByteSize() >= _CHUNK_BYTES:
                 yield flush()
         pending.append(node)
         current = _pack_chunk(pending, header if headed else None)
+        # The page header can push one otherwise-fitting node over the frame.
         if current.ByteSize() > _FRAME_BYTES:
             raise _FrameTooLarge()
         if len(pending) >= _CHUNK_NODES or current.ByteSize() >= _CHUNK_BYTES:
@@ -263,7 +260,7 @@ def _neighbors(body: Any) -> graph_pb2.GetNeighborsResponse:
                 content=str(item.get("content") or ""),
                 relationship=str(item.get("relationship") or ""),
                 weight=float(weight),
-                hop=int(item.get("hop") or 1),
+                hop=1 if item.get("hop") is None else int(item["hop"]),
             )
         )
     return graph_pb2.GetNeighborsResponse(neighbors=neighbors)
@@ -367,13 +364,9 @@ def _pairs(raw: Any) -> list[graph_pb2.UnreachablePair]:
     pairs = []
     for item in raw:
         if isinstance(item, (list, tuple)) and len(item) >= 2:
-            source, target = item[0], item[1]
-        elif isinstance(item, dict):
-            source = item.get("source", "")
-            target = item.get("target", "")
-        else:
-            continue
-        pairs.append(graph_pb2.UnreachablePair(source=str(source), target=str(target)))
+            pairs.append(
+                graph_pb2.UnreachablePair(source=str(item[0]), target=str(item[1]))
+            )
     return pairs
 
 
@@ -432,26 +425,6 @@ def _stats(body: Any) -> graph_pb2.GraphStats:
     return message
 
 
-def _byte_size(message: Any) -> int:
-    size = getattr(message, "ByteSize", None)
-    if not callable(size):
-        return 0
-    return int(size())
-
-
-def _context_code(context) -> grpc.StatusCode:
-    getter = getattr(context, "code", None)
-    if not callable(getter):
-        return grpc.StatusCode.OK
-    try:
-        current = getter()
-    except Exception:
-        return grpc.StatusCode.OK
-    if current in (None, grpc.StatusCode.OK):
-        return grpc.StatusCode.OK
-    return current
-
-
 class GraphServicer(graph_pb2_grpc.GraphServicer):
     def __init__(self, api: SemanticaApi) -> None:
         self._api = api
@@ -488,7 +461,7 @@ class GraphServicer(graph_pb2_grpc.GraphServicer):
             code.name,
             http_text,
             elapsed_ms,
-            _byte_size(request),
+            request.ByteSize(),
             response_bytes,
         )
         if code != grpc.StatusCode.OK and detail:
@@ -539,7 +512,7 @@ class GraphServicer(graph_pb2_grpc.GraphServicer):
             grpc.StatusCode.OK,
             200,
             labels,
-            _byte_size(response),
+            response.ByteSize(),
             "",
         )
         return response
@@ -552,29 +525,23 @@ class GraphServicer(graph_pb2_grpc.GraphServicer):
             return None
         return self._ok(context, method, request, started, build(body), labels)
 
-    def _reject_bbox(self, request, context, started, labels) -> None:
-        if not request.HasField("bbox"):
-            return
-        box = request.bbox
-        if box.min_x > box.max_x or box.min_y > box.max_y:
-            self._fail_status(
-                context,
-                "ListNodes",
-                request,
-                started,
-                grpc.StatusCode.INVALID_ARGUMENT,
-                "bbox minimum exceeds maximum",
-                None,
-                labels,
-            )
-
     def ListNodes(self, request, context):
         started = time.perf_counter()
         labels = _caller_headers(context)
-        self._reject_bbox(request, context, started, labels)
         bbox = None
         if request.HasField("bbox"):
             box = request.bbox
+            if box.min_x > box.max_x or box.min_y > box.max_y:
+                self._fail_status(
+                    context,
+                    "ListNodes",
+                    request,
+                    started,
+                    grpc.StatusCode.INVALID_ARGUMENT,
+                    "bbox minimum exceeds maximum",
+                    None,
+                    labels,
+                )
             bbox = f"{box.min_x},{box.min_y},{box.max_x},{box.max_y}"
         try:
             # One page. Chunking happens as the iterator is pulled.
@@ -753,7 +720,7 @@ def _stream_nodes(servicer, context, request, started, labels, header, nodes):
             detail = "node exceeds the 64 MiB frame"
             context.abort(grpc.StatusCode.RESOURCE_EXHAUSTED, detail)
         finally:
-            code = _context_code(context)
+            code = context.code() or grpc.StatusCode.OK
             servicer._record(
                 "ListNodes",
                 request,
@@ -769,7 +736,6 @@ def _stream_nodes(servicer, context, request, started, labels, header, nodes):
 
 
 def build_native_service(api: SemanticaApi | None = None):
-    """Return the one Graph NativeService. The registrar does not flatten a sequence."""
     from signals_engine.types import NativeService
 
     client = api if api is not None else SemanticaApi()

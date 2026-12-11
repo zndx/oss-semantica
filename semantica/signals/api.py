@@ -180,7 +180,7 @@ class SemanticaApi:
         cursor: str | None = None,
         headers: dict[str, str] | None = None,
     ) -> Any:
-        # Query key is type. node_type is ignored and the page is unfiltered.
+        # The Python argument is sent as the type query key.
         params: list[tuple[str, str]] = []
         if node_type is not None:
             params.append(("type", node_type))
@@ -272,7 +272,6 @@ class SemanticaApi:
         rank_by: str | None = None,
         headers: dict[str, str] | None = None,
     ) -> Any:
-        # min_semantic_similarity is declared on the HTTP model and never read.
         filters: dict[str, Any] = {}
         if node_type is not None:
             filters["type"] = node_type
