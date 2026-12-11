@@ -117,6 +117,27 @@ def serve_lattice(*, block: bool = True, **kwargs):
     return engine
 
 
+_LATTICE_API_OFF = {"0", "false", "no"}
+
+
+def lattice_api_enabled() -> bool:
+    """Unset registers every servicer that has landed. ``0`` skips discovery."""
+    raw = (os.environ.get("SEMANTICA_LATTICE_API") or "").strip().lower()
+    return raw not in _LATTICE_API_OFF
+
+
+def lattice_native() -> tuple:
+    """Agents, plus one NativeService per landed ``zndx.semantica.v1`` module."""
+    from semantica.signals.agents import build_native_service
+
+    agents = build_native_service()
+    if not lattice_api_enabled():
+        return (agents,)
+    from semantica.signals.api_grpc.registry import semantica_api
+
+    return (agents, *semantica_api())
+
+
 def main() -> None:
     """Join the lattice. The HTTP API stays a separate process."""
     logging.basicConfig(
@@ -136,11 +157,12 @@ def main() -> None:
         SIGNALS_ENGINE_TAG,
         signals_engine.PROTOCOL_SHA,
     )
-    from semantica.signals.agents import build_native_service
+    from semantica.signals.api_grpc.metrics import register_metrics
 
+    register_metrics()
     serve_lattice(
         directory=directory,
         announce_to_directory=announce,
-        native=(build_native_service(),),
+        native=lattice_native(),
         block=True,
     )

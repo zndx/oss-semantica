@@ -8,8 +8,9 @@ from semantica.signals.api import SemanticaApi, _headers
 
 
 class _Body:
-    def __init__(self, payload: bytes) -> None:
+    def __init__(self, payload: bytes, status: int = 200) -> None:
         self._payload = payload
+        self.status = status
 
     def read(self) -> bytes:
         return self._payload
@@ -55,7 +56,10 @@ def test_call_sends_api_key_and_returns_the_body(monkeypatch):
 
     monkeypatch.setattr(urllib.request, "urlopen", _urlopen)
 
-    result = SemanticaApi("http://127.0.0.1:9", timeout=3).call("GET", "/health")
+    status, result = SemanticaApi("http://127.0.0.1:9", timeout=3).call(
+        "GET", "/health"
+    )
 
+    assert status == 200
     assert result == {"ok": True}
     assert seen["header"] == "lab-key"

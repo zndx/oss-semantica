@@ -87,6 +87,8 @@ def test_model_caller_loses_and_upstream_json_carries_the_header(monkeypatch):
     captured = {}
 
     class _Response:
+        status = 201
+
         def __enter__(self):
             return self
 
@@ -143,6 +145,8 @@ def test_absent_caller_env_is_not_forwarded(monkeypatch):
     captured = {}
 
     class _Response:
+        status = 200
+
         def __enter__(self):
             return self
 
