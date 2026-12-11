@@ -14,21 +14,6 @@ The lab key stays on the two local processes. It is not in the peer contract, an
 
 ## Services on this port
 
-Each service is one module under `semantica/signals/api_grpc/services`. The registrar loads each of these once. `Watch` is a method on `Graph`, not a second service.
+The registrar loads each of these once: Analytics, Annotations, Decisions, Enrichment, Graph, Info, Markdown, Memories, Ontology, Provenance, Sparql, Temporal, Transfer, and Vocabulary. `Watch` is a method on `Graph`, not a second service.
 
-- `Info` — `GetHealth`, `GetInfo`, and `Build`.
-- `Graph` — node and edge reads, path, search, distance, semantic neighborhood, stats, and `Watch`. `Watch` is the one `/ws/graph-updates` socket, fanned out to at most 64 subscribers, with a 30s heartbeat.
-- `Decisions` — list, causal distance, precedents, chain, explain, record, link, and compliance.
-- `Ontology` — registry, load, search, SKOS, alignments, health, SHACL, drafts, proposals, and versions.
-- `Vocabulary` — schemes, concepts, hierarchy, and import.
-- `Temporal` — snapshot, diff, patterns, bounds, and distance history.
-- `Analytics` — metrics and validation. `partial` is HTTP 207, not a JSON field.
-- `Enrichment` — extract, link prediction, dedup, reason, and merge.
-- `Annotations` — list, create, and delete.
-- `Memories` — list. Unavailable when agent memory is off.
-- `Provenance` — lineage and the report download.
-- `Sparql` — execute. Query errors stay in the body.
-- `Markdown` — read and apply. `kind` and `id` stay nested under `resource`.
-- `Transfer` — import, export, and distance-enriched export.
-
-Reads forward lattice caller metadata when the peer sends it. Mutations that write the graph or a process-local store require `x-signals-project`. The engine stamps that identity onto the write. The peer does not set it with a Semantica password or a session cookie.
+Reads forward the caller metadata the peer sent. Mutations that write the graph or a process-local store require `x-signals-project`. The engine stamps that identity onto the write. The peer does not set it with a Semantica password or a session cookie.

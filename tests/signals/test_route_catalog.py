@@ -56,7 +56,6 @@ _NON_GOALS = {
     ("GET", "/"),
     ("GET", "/{full_path:path}"),
     ("GET", "/assets"),
-    ("GET", "/api/health"),
 }
 
 # Proto field whose HTTP name is not the field itself. The value's first
@@ -703,8 +702,7 @@ def test_info_deadlines_and_unauthenticated_build(monkeypatch):
         servicer = info_service(api).servicer
         health = servicer.GetHealth(info_pb2.GetHealthRequest(), _Context())
         assert health.status == "healthy"
-        assert seen[-1]["headers"]["x-signals-project"] == "env-project"
-        assert seen[-1]["headers"]["x-signals-agent"] == "env-agent"
+        assert not any(name.startswith("x-signals-") for name in seen[-1]["headers"])
         assert seen[-1]["headers"]["x-api-key"] == "lab-key"
         built = servicer.Build(
             info_pb2.BuildRequest(sources=["a", "b"]),
@@ -715,7 +713,9 @@ def test_info_deadlines_and_unauthenticated_build(monkeypatch):
         body = json.loads(seen[-1]["body"])
         assert body == {"sources": ["a", "b"]}
         assert seen[-1]["headers"]["x-signals-project"] == "peer"
-        assert seen[-1]["headers"]["x-signals-agent"] == "env-agent"
+        assert "x-signals-agent" not in seen[-1]["headers"]
+        assert "x-signals-run-id" not in seen[-1]["headers"]
+        assert "x-signals-tx-id" not in seen[-1]["headers"]
         with pytest.raises(_Abort) as err:
             servicer.Build(
                 info_pb2.BuildRequest(
