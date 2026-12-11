@@ -1,4 +1,4 @@
-"""Enrichment and /api/reason. Heavy RPCs stay plain methods for the registrar."""
+"""Enrichment and /api/reason."""
 
 from __future__ import annotations
 
@@ -36,7 +36,6 @@ def build_native_service(api: SemanticaApi | None = None):
             return _extract(body)
 
         def PredictLinks(self, request, context):
-            # Named PredictLinks so the registrar's heavy slot applies.
             payload: dict = {
                 "node_id": request.node_id,
                 "min_score": request.min_score,
@@ -58,7 +57,7 @@ def build_native_service(api: SemanticaApi | None = None):
             return _links(body)
 
         def Dedup(self, request, context):
-            # Named Dedup so the registrar's heavy slot applies. Zero is real.
+            # Zero is real: an unset threshold stays omitted, 0 must be posted.
             payload = {}
             if request.HasField("threshold"):
                 payload["threshold"] = request.threshold

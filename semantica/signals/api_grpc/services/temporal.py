@@ -25,7 +25,6 @@ _EVENTS = {
 
 
 def build_native_service(api: SemanticaApi | None = None):
-    """One Temporal service. The registrar wraps these method names."""
     from signals_engine.types import NativeService
 
     client = api if api is not None else SemanticaApi()

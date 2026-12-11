@@ -12,7 +12,6 @@ import grpc
 from google.protobuf.json_format import ParseDict
 from google.protobuf.struct_pb2 import Struct
 
-from semantica.signals.api import use_caller_headers
 from semantica.signals.api_grpc.errors import map_upstream, may_retry
 from semantica.signals.api_grpc.metrics import (
     latency_ms,
@@ -78,17 +77,18 @@ def caller_overlay(meta: dict[str, str]) -> dict[str, str]:
 
 
 def http_timeout(context, cap: float) -> float:
-    """Peer deadline wins, minus 5 s, and never above the route class cap."""
-    ask = getattr(context, "time_remaining", None)
-    remaining = None
-    if callable(ask):
-        try:
-            remaining = float(ask())
-        except Exception:
-            remaining = None
-    if remaining is None or remaining != remaining:
+    """Peer deadline wins, minus 5 s, and never above the route cap.
+
+    A deadline under 6 s still gets a 1 s timeout so the call can fail
+    with a status instead of a zero wait. A missing clock uses the cap.
+    """
+    remaining = getattr(context, "time_remaining", None)
+    if not callable(remaining):
         return cap
-    return max(1.0, min(remaining - 5.0, cap))
+    value = remaining()
+    if value is None:
+        return cap
+    return max(1.0, min(value - 5.0, cap))
 
 
 def with_query(path: str, params: list[tuple[str, str]]) -> str:
@@ -133,9 +133,10 @@ def call_http(
     started = time.monotonic()
     timeout = http_timeout(context, cap)
     try:
-        # Always bind, even when empty, so a peer call cannot inherit the child env.
-        with use_caller_headers(caller_overlay(meta)):
-            status, body = _with_retry(api, method, path, payload, timeout)
+        # {} still suppresses SEMANTICA_CALLER_*. None would read that env.
+        status, body = _with_retry(
+            api, method, path, payload, timeout, caller_overlay(meta)
+        )
     except Exception as exc:
         mapped = map_upstream(exc)
         _observe(service, rpc, mapped.code, started)
@@ -145,13 +146,20 @@ def call_http(
     return status, body
 
 
-def _with_retry(api, method: str, path: str, payload: dict | None, timeout: float):
+def _with_retry(
+    api,
+    method: str,
+    path: str,
+    payload: dict | None,
+    timeout: float,
+    caller_headers: dict[str, str],
+):
     try:
-        return api.call(method, path, payload, timeout)
+        return api.call(method, path, payload, timeout, caller_headers)
     except Exception as exc:
         if not may_retry(method, exc):
             raise
-        return api.call(method, path, payload, timeout)
+        return api.call(method, path, payload, timeout, caller_headers)
 
 
 def _observe(service: str, rpc: str, code: grpc.StatusCode, started: float) -> None:

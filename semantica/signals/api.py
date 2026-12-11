@@ -8,13 +8,11 @@ login cookie is not available to the engine.
 
 from __future__ import annotations
 
-import contextvars
 import json
 import os
 import urllib.error
 import urllib.parse
 import urllib.request
-from contextlib import contextmanager
 from typing import Any
 
 _STATUS_TEXT_LIMIT = 1024
@@ -53,42 +51,19 @@ def caller_environ(caller: Any) -> dict[str, str]:
     return env
 
 
-# None means "use the process environment", which is the MCP child path.
-# A dict, including an empty one, is one peer RPC and must not inherit that env.
-_request_caller: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(
-    "semantica_api_caller_headers",
-    default=None,
-)
-
-_CALLER_HEADER_NAMES = {header for _attr, _field, header, _env in CALLER_FIELDS}
-
-
-@contextmanager
-def use_caller_headers(headers: dict[str, str]):
-    """Bind this RPC's caller headers. An empty dict still suppresses the env."""
-    token = _request_caller.set(headers)
-    try:
-        yield
-    finally:
-        _request_caller.reset(token)
-
-
-def _headers() -> dict[str, str]:
+def _headers(caller_headers: dict[str, str] | None = None) -> dict[str, str]:
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     key = (os.environ.get("SEMANTICA_API_KEY") or "").strip()
     if key:
         headers["X-API-Key"] = key
-    overlay = _request_caller.get()
-    if overlay is None:
+    # None is the MCP child and reads SEMANTICA_CALLER_*. A dict, even {}, does not.
+    if caller_headers is None:
         for _attr, _field, header, env_name in CALLER_FIELDS:
             value = (os.environ.get(env_name) or "").strip()
             if value:
                 headers[header] = value
         return headers
-    # A peer must not replace the service key through this overlay.
-    for header, value in overlay.items():
-        if header not in _CALLER_HEADER_NAMES:
-            continue
+    for header, value in caller_headers.items():
         text = str(value or "").strip()
         if text:
             headers[header] = text
@@ -158,25 +133,12 @@ class SemanticaApi:
     ) -> tuple[int, Any]:
         wait = self.timeout if timeout is None else timeout
         body = None if payload is None else json.dumps(payload).encode()
-        # headers=None keeps SEMANTICA_CALLER_* for MCP and the convenience
-        # methods. A map owns the caller headers: the process values are
-        # dropped first, and a blank overlay value is not written back.
-        sent = _headers()
-        if headers is not None:
-            for _attr, _field, header, _env in CALLER_FIELDS:
-                sent.pop(header, None)
-            for key, value in headers.items():
-                if value is None:
-                    continue
-                text = str(value).strip()
-                if not text:
-                    continue
-                sent[key] = text
+        # headers=None keeps SEMANTICA_CALLER_*. A dict, including {}, does not.
         request = urllib.request.Request(
             self.base + path,
             data=body,
             method=method,
-            headers=sent,
+            headers=_headers(headers),
         )
         try:
             with urllib.request.urlopen(request, timeout=wait) as response:
