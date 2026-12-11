@@ -1,25 +1,24 @@
 """Shared runtime assembly for Explorer entry points."""
 
 import asyncio
-from typing import Any, Dict, Optional
+import contextvars
+from typing import Any, Callable, Dict, Optional
 
 from fastapi import FastAPI
 
 from ..context.agent_memory import AgentMemory
 from .dependencies import current_caller_stamp
 from .session import GraphSession
-from .workers import install_worker_context
 
-_MISSING = object()
+_submit = asyncio.to_thread
 _NODE_EVENTS = {"ADD_NODE", "UPDATE_NODE"}
 _EDGE_EVENTS = {"ADD_EDGE", "UPDATE_EDGE"}
 
 
 def _assign(mapping: Dict[str, Any], key: str, value: str) -> None:
-    # Equal values stay. A different body value is what the header overwrites.
-    if mapping.get(key, _MISSING) == value:
-        return
-    mapping[key] = value
+    # An equal header is already stored. A missing key is not equal.
+    if mapping.get(key) != value:
+        mapping[key] = value
 
 
 def _payload_properties(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -38,33 +37,44 @@ def _stamp_caller(
     entity_id: str,
     payload: Dict[str, Any],
 ) -> None:
-    """Write caller headers onto the live object and the callback payload.
-
-    ``ContextNode.to_dict`` copies ``properties``. Mutating that copy updates
-    the warehouse row and leaves ``GetNode``, which reads the live node, unchanged
-    until a restart hydrates an empty graph. Edges alias ``metadata`` today;
-    the explicit ``metadata`` write does not depend on that.
-    """
+    """Stamp live maps and the payload. to_dict overlays metadata."""
     stamps = current_caller_stamp()
     if not stamps or not isinstance(payload, dict):
         return
     event = str(event_type or "").upper()
     if event in _NODE_EVENTS:
-        node = session.graph.nodes.get(entity_id)
-        live = getattr(node, "properties", None) if node is not None else None
+        entity = session.graph.nodes.get(entity_id)
+        attrs = ("properties", "metadata")
     elif event in _EDGE_EVENTS:
-        edge = session.graph._edge_index.get(entity_id)
-        live = getattr(edge, "metadata", None) if edge is not None else None
+        entity = session.graph._edge_index.get(entity_id)
+        attrs = ("metadata",)
     else:
         return
+    maps = []
+    if entity is not None:
+        for attr in attrs:
+            mapping = getattr(entity, attr, None)
+            if isinstance(mapping, dict):
+                maps.append(mapping)
     props = _payload_properties(payload)
-    if not isinstance(live, dict):
-        live = None
     for key, value in stamps.items():
-        if live is not None:
-            _assign(live, key, value)
+        for mapping in maps:
+            _assign(mapping, key, value)
         if props is not None:
             _assign(props, key, value)
+
+
+async def to_thread(func: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
+    """Run ``func`` in a copied context. 3.10 ``to_thread`` drops contextvars."""
+    ctx = contextvars.copy_context()
+    return await _submit(ctx.run, func, *args, **kwargs)
+
+
+def install_worker_context() -> None:
+    """Make ``asyncio.to_thread`` use :func:`to_thread`."""
+    if asyncio.to_thread is to_thread:
+        return
+    asyncio.to_thread = to_thread
 
 
 def explorer_capabilities(agent_memory: Optional[AgentMemory]) -> Dict[str, bool]:

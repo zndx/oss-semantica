@@ -12,11 +12,12 @@ from fastapi import FastAPI
 from starlette.testclient import TestClient
 
 from semantica.context.context_graph import ContextGraph
-from semantica.explorer import workers
+from semantica.explorer import runtime
 from semantica.explorer.app import create_app
 from semantica.explorer.dependencies import caller_stamp
 from semantica.explorer.runtime import install_mutation_bridge
 from semantica.explorer.session import GraphSession
+from semantica.warehouse.graph import _node_from_row
 
 
 class _Tracking(dict):
@@ -50,17 +51,17 @@ def test_worker_submit_uses_copy_context_run():
         contextvars.Context().run(run)
         return seen["value"]
 
-    original = workers._submit
-    workers._submit = drop_context
+    original = runtime._submit
+    runtime._submit = drop_context
     try:
 
         async def scenario():
             probe.set("from-request")
-            return await workers.to_thread(lambda: probe.get())
+            return await runtime.to_thread(lambda: probe.get())
 
         assert asyncio.run(scenario()) == "from-request"
     finally:
-        workers._submit = original
+        runtime._submit = original
     submitted = seen["func"]
     assert isinstance(submitted.__self__, contextvars.Context)
     assert submitted.__name__ == "run"
@@ -90,6 +91,7 @@ def test_to_dict_copy_does_not_change_the_stored_node():
 
     same = _Tracking(caller_project="header")
     live.properties = same
+    live.metadata = same
     token = caller_stamp.set({"caller_project": "header"})
     try:
         bridge(
@@ -144,6 +146,57 @@ def test_to_dict_copy_does_not_change_the_stored_node():
     assert detached["properties"]["caller_project"] == "header"
 
 
+def _header_on_both_maps(node):
+    assert node.properties is not node.metadata
+    assert node.properties["caller_project"] == "header"
+    assert node.metadata["caller_project"] == "header"
+    assert node.to_dict()["properties"]["caller_project"] == "header"
+
+
+def test_split_property_maps_both_take_the_header():
+    graph = ContextGraph(advanced_analytics=False)
+    session = GraphSession(graph)
+    app = FastAPI()
+    install_mutation_bridge(app, session)
+    token = caller_stamp.set({"caller_project": "header"})
+    try:
+        added = graph.add_nodes(
+            [
+                {
+                    "id": "split",
+                    "type": "entity",
+                    "properties": {"content": "split", "caller_project": "body"},
+                }
+            ]
+        )
+    finally:
+        caller_stamp.reset(token)
+    assert added == 1
+    _header_on_both_maps(graph.nodes["split"])
+
+    hydrated = _node_from_row(
+        {
+            "node_id": "hydrated",
+            "node_type": "entity",
+            "label": "hydrated",
+            "properties": {"content": "hydrated", "caller_project": "body"},
+        }
+    )
+    assert hydrated.properties["caller_project"] == "body"
+    assert hydrated.metadata["caller_project"] == "body"
+    graph.restore_snapshot(graph_id="warehouse", nodes=[hydrated], edges=[])
+    token = caller_stamp.set({"caller_project": "header"})
+    try:
+        app.state._semantica_mutation_bridge(
+            "UPDATE_NODE",
+            "hydrated",
+            hydrated.to_dict(),
+        )
+    finally:
+        caller_stamp.reset(token)
+    _header_on_both_maps(graph.nodes["hydrated"])
+
+
 def _import(client, node_id, properties, headers=None):
     payload = json.dumps(
         {
@@ -182,7 +235,10 @@ def test_get_node_returns_caller_project_without_restart():
         assert props["run_id"] == "run-9"
         assert props["tx_id"] == "tx-9"
         live = session.graph.nodes["specimen"]
+        assert live.properties is not live.metadata
         assert live.properties["caller_project"] == "hermes"
+        assert live.metadata["caller_project"] == "hermes"
+        assert live.to_dict()["properties"]["caller_project"] == "hermes"
         copied = live.to_dict()
         copied["properties"]["caller_project"] = "forged-on-copy"
         assert live.properties["caller_project"] == "hermes"
@@ -214,8 +270,8 @@ def test_header_wins_on_a_worker_that_drops_context(monkeypatch):
         return box["value"]
 
     with TestClient(app) as client:
-        assert asyncio.to_thread is workers.to_thread
-        monkeypatch.setattr(workers, "_submit", drop_context)
+        assert asyncio.to_thread is runtime.to_thread
+        monkeypatch.setattr(runtime, "_submit", drop_context)
         response = client.post(
             "/api/decisions",
             json={
