@@ -44,13 +44,6 @@ def shacl_deadline(peer_deadline_s: float | None = None) -> float:
     return shacl_route_cap() + 5.0
 
 
-def http_timeout(peer_deadline_s: float | None, route_cap: float) -> float:
-    """urllib timeout. Floor 1 s so a tiny deadline still produces a wait."""
-    if peer_deadline_s is None:
-        return max(1.0, route_cap)
-    return max(1.0, min(peer_deadline_s - 5.0, route_cap))
-
-
 def is_heavy(method: str) -> bool:
     return method in HEAVY_METHODS
 
@@ -59,6 +52,10 @@ class _HeavyLease:
     def __init__(self, method: str) -> None:
         self._method = method
         self._held = False
+
+    @property
+    def holding(self) -> bool:
+        return self._held
 
     def __enter__(self) -> "_HeavyLease":
         if not is_heavy(self._method):

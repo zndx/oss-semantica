@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import logging
+import sys
+from collections.abc import Iterator
 from importlib import import_module
 from pkgutil import iter_modules
 
 import grpc
 
 from semantica.signals.api_grpc.limits import HeavyClassFull, heavy_slot
+from semantica.signals.api_grpc.metrics import resource_exhausted_total
 from semantica.signals.api_grpc.policy import PolicyHook
 
 log = logging.getLogger("semantica.signals.api_grpc")
@@ -39,6 +42,44 @@ def _rpc_names(servicer: object) -> list[str]:
     return names
 
 
+class _StreamLease:
+    """Holds a heavy slot until the server stream finishes or is closed.
+
+    ``close`` on the inner iterator stays off the ``next`` path so a closer
+    that raises cannot replace StopIteration or the error from the body.
+    """
+
+    def __init__(self, inner: Iterator, lease) -> None:
+        self._inner = inner
+        self._lease = lease
+        self._released = False
+
+    def __iter__(self) -> "_StreamLease":
+        return self
+
+    def __next__(self):
+        try:
+            return next(self._inner)
+        except BaseException:
+            self._release_slot()
+            raise
+
+    def close(self) -> None:
+        self._release_slot()
+        closer = getattr(self._inner, "close", None)
+        if callable(closer):
+            closer()
+
+    def _release_slot(self) -> None:
+        if self._released:
+            return
+        self._released = True
+        self._lease.__exit__(None, None, None)
+
+    def __del__(self) -> None:
+        self._release_slot()
+
+
 def guard_servicer(servicer: object, hook: PolicyHook, full_name: str) -> object:
     """Run the policy hook, then the heavy slot, then the family method."""
     for name in _rpc_names(servicer):
@@ -54,14 +95,25 @@ def guard_servicer(servicer: object, hook: PolicyHook, full_name: str) -> object
             if not hook.allow(project, agent, _full):
                 _abort(context, grpc.StatusCode.PERMISSION_DENIED, "permission denied")
                 return None
+            lease = heavy_slot(_method)
             try:
-                with heavy_slot(_method):
-                    return _original(request, context)
+                lease.__enter__()
             except HeavyClassFull:
+                resource_exhausted_total.inc(method=_method)
                 _abort(
                     context, grpc.StatusCode.RESOURCE_EXHAUSTED, "resource exhausted"
                 )
                 return None
+            try:
+                result = _original(request, context)
+            except BaseException:
+                lease.__exit__(*sys.exc_info())
+                raise
+            # gRPC pulls a server stream after the method returns.
+            if lease.holding and isinstance(result, Iterator):
+                return _StreamLease(result, lease)
+            lease.__exit__(None, None, None)
+            return result
 
         setattr(servicer, name, wrapped)
     return servicer

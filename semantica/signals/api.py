@@ -8,7 +8,6 @@ login cookie is not available to the engine.
 
 from __future__ import annotations
 
-import errno
 import json
 import os
 import urllib.error
@@ -63,26 +62,26 @@ def _headers() -> dict[str, str]:
     return headers
 
 
+def _truncate_utf8(text: str, limit: int = _STATUS_TEXT_LIMIT) -> str:
+    raw = text.encode("utf-8")
+    if len(raw) <= limit:
+        return text
+    return raw[:limit].decode("utf-8", errors="ignore")
+
+
 def status_text(detail: Any) -> str:
-    """gRPC status message: compact JSON for a list or dict, else the string."""
+    """Compact JSON for a list or dict, else the string, capped at 1024 bytes."""
     if isinstance(detail, (list, dict)):
         text = json.dumps(detail, separators=(",", ":"), default=str)
     elif detail is None:
         text = ""
     else:
         text = str(detail)
-    return text[:_STATUS_TEXT_LIMIT]
-
-
-def analytics_partial(status: int) -> bool:
-    """207 is success. Analytics sets partial from this check alone."""
-    return status == 207
+    return _truncate_utf8(text)
 
 
 def _http_detail(raw: bytes) -> Any:
     text = raw.decode("utf-8", errors="replace")
-    if len(text) > 8192:
-        text = text[:8192]
     if not text:
         return ""
     try:
@@ -94,22 +93,13 @@ def _http_detail(raw: bytes) -> Any:
     return text
 
 
-def _connection_refused(exc: BaseException) -> bool:
-    reason: Any = exc
-    if isinstance(exc, urllib.error.URLError):
-        reason = exc.reason
-    if isinstance(reason, ConnectionRefusedError):
-        return True
-    return isinstance(reason, OSError) and reason.errno == errno.ECONNREFUSED
-
-
 class HttpError(Exception):
     """Non-2xx from the HTTP process. The code is an attribute, not message text."""
 
     def __init__(self, http_status: int, detail: Any) -> None:
         self.http_status = int(http_status)
-        self.detail = detail
-        super().__init__(status_text(detail))
+        self.detail = status_text(detail)
+        super().__init__(self.detail)
 
 
 class SemanticaApi:
@@ -127,31 +117,23 @@ class SemanticaApi:
         timeout: float | None = None,
     ) -> tuple[int, Any]:
         wait = self.timeout if timeout is None else timeout
-        # A refused GET never reached the route. Retry it once. Writes do not.
-        refused_retry = method.upper() == "GET"
-        while True:
-            body = None if payload is None else json.dumps(payload).encode()
-            request = urllib.request.Request(
-                self.base + path,
-                data=body,
-                method=method,
-                headers=_headers(),
-            )
-            try:
-                with urllib.request.urlopen(request, timeout=wait) as response:
-                    raw = response.read()
-                    status = int(response.status)
-            except urllib.error.HTTPError as exc:
-                raw = exc.read() if exc.fp is not None else b""
-                raise HttpError(int(exc.code), _http_detail(raw)) from exc
-            except urllib.error.URLError as exc:
-                if refused_retry and _connection_refused(exc):
-                    refused_retry = False
-                    continue
-                raise
-            if not raw:
-                return status, None
-            return status, json.loads(raw.decode())
+        body = None if payload is None else json.dumps(payload).encode()
+        request = urllib.request.Request(
+            self.base + path,
+            data=body,
+            method=method,
+            headers=_headers(),
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=wait) as response:
+                raw = response.read()
+                status = int(response.status)
+        except urllib.error.HTTPError as exc:
+            raw = exc.read() if exc.fp is not None else b""
+            raise HttpError(int(exc.code), _http_detail(raw)) from exc
+        if not raw:
+            return status, None
+        return status, json.loads(raw.decode())
 
     def search_nodes(
         self, query: str, limit: int = 8, node_type: str | None = None

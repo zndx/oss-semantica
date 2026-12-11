@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass
 
 _LATENCY_BUCKETS = (5, 25, 100, 500, 2000, 10000, 60000)
 
@@ -110,78 +109,17 @@ INSTRUMENTS = (
 )
 
 
-@dataclass(frozen=True)
-class LabAlert:
-    metric: str
-    condition: str
-    for_seconds: float | None = None
-
-
-# The lab set. Other counters are recorded and not alerted here.
+# Rows a lab alert reads. This process does not evaluate them.
 LAB_ALERTS = (
-    LabAlert(
-        metric=upstream_unavailable_total.name,
-        condition="non-zero for 2 minutes",
-        for_seconds=120,
-    ),
-    LabAlert(
-        metric=unauthenticated_total.name,
-        condition="any increase",
-    ),
-    LabAlert(
-        metric=decision_record_errors_total.name,
-        condition="step change",
-    ),
+    (upstream_unavailable_total.name, "non-zero for 120s"),
+    (unauthenticated_total.name, "any increase"),
+    (decision_record_errors_total.name, "step change"),
 )
 
 
-class _AlertWire:
-    """Evaluates LAB_ALERTS against the live counters.
-
-    Baselines start at zero, which is the counter value at process start, so
-    the first sample can see an increase or a step.
-    """
-
-    def __init__(self) -> None:
-        self.unavailable_since: float | None = None
-        self._unauthenticated = 0.0
-        self._decision_errors = 0.0
-
-    def firing(self, now: float) -> tuple[str, ...]:
-        fired: list[str] = []
-        unavailable = LAB_ALERTS[0]
-        if upstream_unavailable_total.total() > 0:
-            if self.unavailable_since is None:
-                self.unavailable_since = now
-            elif now - self.unavailable_since >= (unavailable.for_seconds or 0):
-                fired.append(unavailable.metric)
-        else:
-            self.unavailable_since = None
-
-        current_unauth = unauthenticated_total.total()
-        if current_unauth > self._unauthenticated:
-            fired.append(LAB_ALERTS[1].metric)
-        self._unauthenticated = current_unauth
-
-        current_decisions = decision_record_errors_total.total()
-        if current_decisions != self._decision_errors:
-            fired.append(LAB_ALERTS[2].metric)
-        self._decision_errors = current_decisions
-        return tuple(fired)
-
-
-_wire = _AlertWire()
-
-
-def firing_lab_alerts(now: float) -> tuple[str, ...]:
-    return _wire.firing(now)
-
-
 def reset_metrics() -> None:
-    global _wire
     for instrument in INSTRUMENTS:
         instrument.reset()
-    _wire = _AlertWire()
 
 
 def register_metrics() -> tuple[object, ...]:

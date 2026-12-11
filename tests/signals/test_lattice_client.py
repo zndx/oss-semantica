@@ -8,13 +8,11 @@ import urllib.request
 
 import pytest
 
-from semantica.signals.api import HttpError, SemanticaApi, analytics_partial
-from semantica.signals.api_grpc.limits import http_timeout, shacl_deadline
+from semantica.signals.api import HttpError, SemanticaApi
+from semantica.signals.api_grpc.limits import shacl_deadline
 from semantica.signals.api_grpc.metrics import (
     LAB_ALERTS,
     decision_record_errors_total,
-    firing_lab_alerts,
-    reset_metrics,
     unauthenticated_total,
     upstream_unavailable_total,
 )
@@ -79,13 +77,6 @@ def test_call_returns_status_and_body_for_success(monkeypatch, status, payload, 
 
     assert got_status == status
     assert got_body == body
-    assert analytics_partial(got_status) is (status == 207)
-
-
-def test_analytics_partial_is_only_the_207_check():
-    assert analytics_partial(207) is True
-    assert analytics_partial(200) is False
-    assert analytics_partial(500) is False
 
 
 def test_call_raises_http_error_without_parsing_the_code_from_text(monkeypatch):
@@ -114,7 +105,24 @@ def test_validation_detail_list_is_kept_on_the_error(monkeypatch):
         SemanticaApi("http://127.0.0.1:9").call("POST", "/api/ontology", {})
 
     assert err.value.http_status == 422
-    assert err.value.detail == detail
+    assert err.value.detail == json.dumps(detail, separators=(",", ":"))
+
+
+def test_error_body_is_parsed_before_the_detail_is_capped(monkeypatch):
+    detail = "é" * 5000
+    raw = json.dumps({"detail": detail, "pad": "é" * 5000}).encode()
+    assert len(raw) > 8192
+    body = _ErrorBody(raw)
+    error = urllib.error.HTTPError("http://127.0.0.1:9/x", 400, "invalid", {}, body)
+    _install(monkeypatch, [error])
+
+    with pytest.raises(HttpError) as err:
+        SemanticaApi("http://127.0.0.1:9").call("POST", "/api/ontology", {})
+
+    stored = err.value.detail.encode("utf-8")
+    assert stored == detail.encode("utf-8")[:1024]
+    assert len(stored) == 1024
+    assert err.value.detail.startswith("é")
 
 
 def test_convenience_method_returns_the_body(monkeypatch):
@@ -133,17 +141,14 @@ def test_post_is_not_retried_when_the_connection_is_refused(monkeypatch):
     assert len(seen) == 1
 
 
-def test_get_retries_once_on_connection_refusal(monkeypatch):
+def test_call_does_not_retry_a_refused_get(monkeypatch):
     refused = urllib.error.URLError(ConnectionRefusedError(111, "refused"))
     seen = _install(monkeypatch, [refused, _Response(200, b'{"id":"n1"}')])
 
-    status, body = SemanticaApi("http://127.0.0.1:9").call(
-        "GET", "/api/graph/node?node_id=n1"
-    )
+    with pytest.raises(urllib.error.URLError):
+        SemanticaApi("http://127.0.0.1:9").call("GET", "/api/graph/node?node_id=n1")
 
-    assert len(seen) == 2
-    assert status == 200
-    assert body == {"id": "n1"}
+    assert len(seen) == 1
 
 
 def test_shacl_deadline_is_the_env_value_plus_five_seconds(monkeypatch):
@@ -156,38 +161,9 @@ def test_shacl_deadline_is_the_env_value_plus_five_seconds(monkeypatch):
     assert shacl_deadline(12.0) == 12.0
 
 
-def test_http_timeout_floors_at_one_second_and_keeps_the_route_cap():
-    assert http_timeout(None, 600.0) == 600.0
-    assert http_timeout(30.0, 600.0) == 25.0
-    assert http_timeout(3.0, 600.0) == 1.0
-
-
-def test_lab_alerts_follow_the_three_counters():
-    reset_metrics()
-    names = {alert.metric: alert for alert in LAB_ALERTS}
-    assert names["semantica_lattice_api_upstream_unavailable_total"].for_seconds == 120
-    assert (
-        names["semantica_lattice_api_unauthenticated_total"].condition == "any increase"
+def test_lab_alerts_are_three_rows_next_to_the_counters():
+    assert LAB_ALERTS == (
+        (upstream_unavailable_total.name, "non-zero for 120s"),
+        (unauthenticated_total.name, "any increase"),
+        (decision_record_errors_total.name, "step change"),
     )
-    assert (
-        names["semantica_lattice_api_decision_record_errors_total"].condition
-        == "step change"
-    )
-
-    assert firing_lab_alerts(0) == ()
-    upstream_unavailable_total.inc()
-    assert firing_lab_alerts(30) == ()
-    assert firing_lab_alerts(150) == (
-        "semantica_lattice_api_upstream_unavailable_total",
-    )
-
-    unauthenticated_total.inc()
-    assert "semantica_lattice_api_unauthenticated_total" in firing_lab_alerts(151)
-    decision_record_errors_total.inc()
-    fired = firing_lab_alerts(152)
-    assert "semantica_lattice_api_decision_record_errors_total" in fired
-    assert (
-        "semantica_lattice_api_decision_record_errors_total"
-        not in firing_lab_alerts(153)
-    )
-    reset_metrics()

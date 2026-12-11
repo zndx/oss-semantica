@@ -21,6 +21,10 @@ from semantica.signals.api_grpc.errors import (  # noqa: E402
     may_retry,
 )
 from semantica.signals.api_grpc.limits import reset_heavy_slots  # noqa: E402
+from semantica.signals.api_grpc.metrics import (  # noqa: E402
+    reset_metrics,
+    resource_exhausted_total,
+)
 from semantica.signals.api_grpc.policy import PolicyHook  # noqa: E402
 from semantica.signals.api_grpc.registry import (  # noqa: E402
     guard_servicer,
@@ -213,6 +217,7 @@ def test_empty_services_package_discovers_nothing():
 
 def test_fifth_heavy_call_is_exhausted_and_other_methods_are_not():
     reset_heavy_slots()
+    reset_metrics()
     api = _Api()
     release = threading.Event()
     entered = threading.Event()
@@ -246,15 +251,85 @@ def test_fifth_heavy_call_is_exhausted_and_other_methods_are_not():
         with pytest.raises(_Abort) as err:
             wrapped.ValidateShacl(None, _Context())
         assert err.value.grpc_code == grpc.StatusCode.RESOURCE_EXHAUSTED
+        assert resource_exhausted_total.value(method="ValidateShacl") == 1
         assert wrapped.ExportDistances("distances", _Context()) == "body"
         assert "distances" in api.calls
+        assert resource_exhausted_total.value(method="ExportDistances") == 0
     finally:
         release.set()
         for thread in threads:
             thread.join(timeout=2)
         reset_heavy_slots()
+        reset_metrics()
     assert errors == []
     assert holders["n"] == 4
+
+
+def test_server_stream_holds_the_heavy_slot_until_iteration_ends():
+    reset_heavy_slots()
+    reset_metrics()
+
+    class Servicer:
+        def Export(self, request, context):
+            def rows():
+                yield request
+                if request == "boom":
+                    raise RuntimeError("mid-stream")
+                yield "tail"
+
+            return rows()
+
+        def Dedup(self, request, context):
+            return "deduped"
+
+    wrapped = guard_servicer(Servicer(), PolicyHook(), "zndx.semantica.v1.Graph")
+    context = _Context()
+    live: list = []
+
+    def open_export(request):
+        stream = wrapped.Export(request, context)
+        live.append(stream)
+        return stream
+
+    try:
+        assert [wrapped.Dedup(None, context) for _ in range(5)] == ["deduped"] * 5
+
+        held = [open_export(item) for item in (0, 1, 2, 3)]
+        with pytest.raises(_Abort) as blocked:
+            wrapped.Export("blocked", context)
+        assert blocked.value.grpc_code == grpc.StatusCode.RESOURCE_EXHAUSTED
+        assert resource_exhausted_total.value(method="Export") == 1
+
+        assert next(held[0]) == 0
+        with pytest.raises(_Abort) as still:
+            wrapped.Export("still-blocked", context)
+        assert still.value.grpc_code == grpc.StatusCode.RESOURCE_EXHAUSTED
+        assert resource_exhausted_total.value(method="Export") == 2
+
+        held[0].close()
+        opened = open_export("opened")
+        assert next(opened) == "opened"
+
+        assert list(held[1]) == [1, "tail"]
+        exhausted = open_export("exhausted")
+        assert next(exhausted) == "exhausted"
+
+        with pytest.raises(_Abort) as full:
+            wrapped.Export("full-again", context)
+        assert full.value.grpc_code == grpc.StatusCode.RESOURCE_EXHAUSTED
+
+        opened.close()
+        boom = open_export("boom")
+        assert next(boom) == "boom"
+        with pytest.raises(RuntimeError, match="mid-stream"):
+            next(boom)
+        recovered = open_export("recovered")
+        assert next(recovered) == "recovered"
+    finally:
+        for stream in live:
+            stream.close()
+        reset_heavy_slots()
+        reset_metrics()
 
 
 def _clear_lattice_env(monkeypatch):
