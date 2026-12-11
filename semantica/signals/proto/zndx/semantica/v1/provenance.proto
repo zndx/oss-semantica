@@ -1,0 +1,53 @@
+syntax = "proto3";
+
+package zndx.semantica.v1;
+
+import "zndx/semantica/v1/types.proto";
+
+// Prefix /api/provenance.
+service Provenance {
+  rpc GetLineage(GetLineageRequest) returns (ProvenanceResponse);
+  rpc ExportReport(ExportReportRequest) returns (stream FileChunk);
+}
+
+// Unspecified means json, the HTTP default. The route also accepts md.
+enum ProvenanceReportFormat {
+  PROVENANCE_REPORT_UNSPECIFIED = 0;
+  PROVENANCE_REPORT_JSON = 1;
+  PROVENANCE_REPORT_MARKDOWN = 2;
+}
+
+message GetLineageRequest {
+  optional string node_id = 1;
+}
+
+message ProvenanceNode {
+  string id = 1;
+  string label = 2;
+  string prov_type = 3;
+  optional string parent_id = 4;
+  optional string source_document = 5;
+  optional string source_location = 6;
+  optional string source_quote = 7;
+  optional double confidence = 8;
+  optional string checksum = 9;
+}
+
+message ProvenanceEdge {
+  string id = 1;
+  string source = 2;
+  string target = 3;
+  string label = 4;
+  string direction = 5;
+}
+
+message ProvenanceResponse {
+  repeated ProvenanceNode nodes = 1;
+  repeated ProvenanceEdge edges = 2;
+  optional string source = 3;
+}
+
+message ExportReportRequest {
+  string node_id = 1;
+  ProvenanceReportFormat format = 2;
+}

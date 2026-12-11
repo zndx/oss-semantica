@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package zndx.semantica.v1;
+
+import "zndx/semantica/v1/types.proto";
+
+// POST /api/import, POST /api/export, POST /api/export/distance-enriched.
+service Transfer {
+  rpc Import(stream TransferImportRequest) returns (ImportResponse);
+  rpc Export(ExportRequest) returns (stream FileChunk);
+  rpc ExportDistances(ExportDistancesRequest) returns (stream FileChunk);
+}
+
+// Unspecified means json. Names are the canonical values after alias folding.
+// HTTP aliases (ttl, nt, xml, json-ld) are not enum values.
+enum ExportFormat {
+  EXPORT_FORMAT_UNSPECIFIED = 0;
+  EXPORT_FORMAT_JSON = 1;
+  EXPORT_FORMAT_CSV = 2;
+  EXPORT_FORMAT_GRAPHML = 3;
+  EXPORT_FORMAT_TURTLE = 4;
+  EXPORT_FORMAT_NTRIPLES = 5;
+  EXPORT_FORMAT_RDFXML = 6;
+  EXPORT_FORMAT_JSONLD = 7;
+}
+
+// Unspecified means csv.
+enum DistanceExportFormat {
+  DISTANCE_EXPORT_FORMAT_UNSPECIFIED = 0;
+  DISTANCE_EXPORT_FORMAT_CSV = 1;
+  DISTANCE_EXPORT_FORMAT_JSONL = 2;
+}
+
+// First message carries filename (.json or .csv). Later messages carry content.
+message TransferImportRequest {
+  string filename = 1;
+  bytes content = 2;
+}
+
+message ImportResponse {
+  string status = 1;
+  string message = 2;
+  int32 nodes_added = 3;
+  int32 edges_added = 4;
+  optional int32 nodes_imported = 5;
+  optional int32 edges_imported = 6;
+}
+
+message ExportRequest {
+  ExportFormat format = 1;
+  // Empty means the whole graph.
+  repeated string node_ids = 2;
+}
+
+message ExportDistancesRequest {
+  DistanceExportFormat format = 1;
+  repeated string node_subset = 2;
+  // Empty means source_id, target_id, hop_count, distance_band.
+  repeated string include = 3;
+}

@@ -1,0 +1,95 @@
+syntax = "proto3";
+
+package zndx.semantica.v1;
+
+import "google/protobuf/struct.proto";
+
+// /api/enrich/* and POST /api/reason.
+service Enrichment {
+  rpc Extract(ExtractRequest) returns (ExtractResponse);
+  rpc PredictLinks(PredictLinksRequest) returns (PredictLinksResponse);
+  rpc Dedup(DedupRequest) returns (DedupResponse);
+  rpc Reason(ReasonRequest) returns (ReasonResponse);
+  rpc Merge(MergeRequest) returns (MergeResponse);
+}
+
+message ExtractRequest {
+  string text = 1;
+}
+
+message ExtractResponse {
+  repeated google.protobuf.Struct entities = 1;
+  repeated google.protobuf.Struct relations = 2;
+}
+
+message PredictLinksRequest {
+  string node_id = 1;
+  // 0 means the HTTP default (10). The route allows 1..200.
+  int32 top_n = 2;
+  optional string candidate_type = 3;
+  double min_score = 4;
+}
+
+message Prediction {
+  string target = 1;
+  double score = 2;
+  string type = 3;
+  string label = 4;
+}
+
+message PredictLinksResponse {
+  string node_id = 1;
+  repeated Prediction predictions = 2;
+}
+
+message DedupRequest {
+  // Unset means 0.8. Zero is a real threshold.
+  optional double threshold = 1;
+}
+
+// Canonical keys only. Legacy entity1 / similarity_score are not fields.
+// entity_a and entity_b are a string or a Struct, one of each.
+message DuplicatePair {
+  oneof entity_a {
+    string entity_a_id = 1;
+    google.protobuf.Struct entity_a_object = 2;
+  }
+  oneof entity_b {
+    string entity_b_id = 3;
+    google.protobuf.Struct entity_b_object = 4;
+  }
+  double similarity = 5;
+  double score = 6;
+}
+
+message DedupResponse {
+  repeated DuplicatePair duplicates = 1;
+  int32 total_flagged = 2;
+}
+
+message ReasonRequest {
+  repeated string facts = 1;
+  repeated string rules = 2;
+  // Empty means forward.
+  string mode = 3;
+  bool apply_to_graph = 4;
+  optional string inferred_edge_type = 5;
+}
+
+message ReasonResponse {
+  repeated string inferred_facts = 1;
+  int32 rules_fired = 2;
+  int32 added_edges = 3;
+  bool mutated = 4;
+}
+
+message MergeRequest {
+  string primary_id = 1;
+  repeated string duplicate_ids = 2;
+}
+
+message MergeResponse {
+  string merged_into = 1;
+  repeated string removed_ids = 2;
+  int32 edges_updated = 3;
+}

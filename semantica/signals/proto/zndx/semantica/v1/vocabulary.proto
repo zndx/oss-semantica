@@ -1,0 +1,77 @@
+syntax = "proto3";
+
+package zndx.semantica.v1;
+
+// Prefix /api/vocabulary.
+service Vocabulary {
+  rpc ListSchemes(ListSchemesRequest) returns (ListSchemesResponse);
+  rpc ListConcepts(ListConceptsRequest) returns (ListConceptsResponse);
+  rpc GetHierarchy(GetHierarchyRequest) returns (GetHierarchyResponse);
+  rpc Import(stream VocabularyImportRequest) returns (VocabularyImportResponse);
+}
+
+message ListSchemesRequest {}
+
+message VocabularyScheme {
+  string uri = 1;
+  string label = 2;
+  optional string description = 3;
+}
+
+message ListSchemesResponse {
+  repeated VocabularyScheme schemes = 1;
+}
+
+message ListConceptsRequest {
+  string scheme = 1;
+  optional string search = 2;
+}
+
+message Concept {
+  string uri = 1;
+  string pref_label = 2;
+  repeated string alt_labels = 3;
+  optional string description = 4;
+  optional string notation = 5;
+  optional string scheme_uri = 6;
+  optional string parent_uri = 7;
+}
+
+message ListConceptsResponse {
+  repeated Concept concepts = 1;
+}
+
+message GetHierarchyRequest {
+  string scheme = 1;
+}
+
+message ConceptNode {
+  string uri = 1;
+  string pref_label = 2;
+  repeated string alt_labels = 3;
+  optional string description = 4;
+  optional string notation = 5;
+  optional string scheme_uri = 6;
+  optional string parent_uri = 7;
+  repeated ConceptNode children = 8;
+}
+
+message GetHierarchyResponse {
+  repeated ConceptNode nodes = 1;
+}
+
+// First message carries filename and format. Later messages carry content.
+// format empty means turtle. The route also accepts xml and json-ld.
+message VocabularyImportRequest {
+  optional string filename = 1;
+  string format = 2;
+  bytes content = 3;
+}
+
+message VocabularyImportResponse {
+  string status = 1;
+  optional string filename = 2;
+  int32 nodes_added = 3;
+  int32 edges_added = 4;
+  string format = 5;
+}

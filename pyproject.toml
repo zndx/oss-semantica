@@ -293,11 +293,13 @@ explorer-lite = [
   "streamlit-agraph>=0.0.45"
 ]
 
-# Lattice peer. The engine, the proto snapshot, and the generated stubs live in
-# weathership/signals-engine. This extra pins a release tag. Semantica imports
-# that package and registers product servicers beside it. It does not vendor
-# signals-protocol and it does not compile its own zndx stubs. Engine changes
-# land in that repository and arrive here as a new tag.
+# Lattice peer. The engine, the Engine/Agents proto snapshot, and those
+# generated stubs live in weathership/signals-engine. This extra pins a
+# release tag. Semantica imports that package and registers product servicers
+# beside it. It does not vendor signals-protocol and it does not compile
+# zndx.engine or zndx.agent stubs. Product protos (zndx.semantica.v1) are
+# compiled with this extra's grpc_tools. Engine changes land in that
+# repository and arrive here as a new tag.
 #
 # v0.2.0 requires Python >=3.11, grpcio >=1.84.0, and protobuf >=7.35.1,<8.
 # The core install stays on Python 3.10, so this extra is not part of
@@ -305,6 +307,7 @@ explorer-lite = [
 signals = [
   "signals-engine @ git+https://github.com/weathership/signals-engine.git@v0.2.0 ; python_version >= '3.11'",
   "agent-client-protocol>=0.7.0 ; python_version >= '3.11'",
+  "grpcio-tools==1.84.0 ; python_version >= '3.11'",
 ]
 
 # Lab warehouse client. Admin rows stay in this peer's Postgres. Heavy graph,
@@ -357,7 +360,12 @@ include = ["semantica*", "integrations*", "semantica_mcp*"]
 [tool.setuptools.package-data]
 # Explicit patterns are more reliable than **/* across setuptools versions.
 # static/* covers index.html / favicon; static/assets/* covers all JS/CSS chunks.
-"semantica" = ["static/*", "static/assets/*", "ontology/vocabulary/*.ttl"]
+"semantica" = [
+  "static/*",
+  "static/assets/*",
+  "ontology/vocabulary/*.ttl",
+  "signals/proto/zndx/semantica/v1/*.proto",
+]
 
 [tool.uv]
 # databricks-sql-connector (latest 4.6.0) still caps oauthlib<4.0.0, but the
@@ -369,9 +377,12 @@ override-dependencies = ["oauthlib>=4.0.0"]
 
 [tool.black]
 line-length = 88
+# protoc output is diffed byte for byte. Do not reformat it.
+extend-exclude = "(_pb2\\.py|_pb2_grpc\\.py)$"
 
 [tool.isort]
 profile = "black"
+skip_glob = ["*_pb2.py", "*_pb2_grpc.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

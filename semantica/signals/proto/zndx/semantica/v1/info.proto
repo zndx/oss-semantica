@@ -1,0 +1,42 @@
+syntax = "proto3";
+
+package zndx.semantica.v1;
+
+import "google/protobuf/struct.proto";
+
+// GET /health, GET /api/info, and POST /build. Unauthenticated on
+// semantica-server. Build accepts the body and does not build a graph.
+service Info {
+  rpc GetHealth(GetHealthRequest) returns (GetHealthResponse);
+  rpc GetInfo(GetInfoRequest) returns (GetInfoResponse);
+  rpc Build(BuildRequest) returns (BuildResponse);
+}
+
+message GetHealthRequest {}
+
+message GetHealthResponse {
+  string status = 1;
+}
+
+message GetInfoRequest {}
+
+message Capabilities {
+  bool agent_memory = 1;
+}
+
+message GetInfoResponse {
+  string name = 1;
+  string version = 2;
+  string status = 3;
+  Capabilities capabilities = 4;
+}
+
+message BuildRequest {
+  repeated string sources = 1;
+  google.protobuf.Struct config = 2;
+}
+
+message BuildResponse {
+  string status = 1;
+  string message = 2;
+}

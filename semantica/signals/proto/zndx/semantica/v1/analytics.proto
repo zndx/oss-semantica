@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package zndx.semantica.v1;
+
+import "google/protobuf/struct.proto";
+
+// Prefix /api/analytics.
+service Analytics {
+  rpc Get(AnalyticsRequest) returns (AnalyticsResponse);
+  rpc Validate(ValidateAnalyticsRequest) returns (ValidationReport);
+}
+
+message AnalyticsRequest {
+  // Servicer joins this into the metrics query parameter.
+  repeated string metrics = 1;
+}
+
+message AnalyticsResponse {
+  google.protobuf.Struct centrality = 1;
+  google.protobuf.Struct community = 2;
+  google.protobuf.Struct connectivity = 3;
+  // True when the HTTP status was 207. Not a JSON body field.
+  bool partial = 4;
+}
+
+message ValidateAnalyticsRequest {}
+
+message ValidationIssue {
+  string severity = 1;
+  string message = 2;
+  optional string node_id = 3;
+  optional string edge_source = 4;
+  optional string edge_target = 5;
+}
+
+message ValidationReport {
+  bool valid = 1;
+  int32 error_count = 2;
+  int32 warning_count = 3;
+  repeated ValidationIssue issues = 4;
+}

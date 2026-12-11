@@ -1,0 +1,205 @@
+syntax = "proto3";
+
+package zndx.semantica.v1;
+
+import "google/protobuf/struct.proto";
+
+// Prefix /api/decisions. Record and Link take caller identity from metadata.
+service Decisions {
+  rpc List(ListDecisionsRequest) returns (ListDecisionsResponse);
+  // Qualified because the RPC name matches the message name.
+  rpc CausalDistance(CausalDistanceRequest) returns (.zndx.semantica.v1.CausalDistance);
+  rpc SearchPrecedents(SearchPrecedentsRequest) returns (SearchPrecedentsResponse);
+  rpc Get(GetDecisionRequest) returns (Decision);
+  rpc Chain(ChainRequest) returns (ChainResponse);
+  rpc Explain(ExplainRequest) returns (ExplainResponse);
+  rpc Record(RecordDecisionRequest) returns (Decision);
+  rpc Link(LinkDecisionsRequest) returns (LinkDecisionsResponse);
+  rpc Precedents(PrecedentsRequest) returns (ListDecisionsResponse);
+  rpc Compliance(ComplianceRequest) returns (ComplianceResponse);
+}
+
+// Unspecified means upstream, the HTTP default.
+enum CausalDirection {
+  CAUSAL_DIRECTION_UNSPECIFIED = 0;
+  CAUSAL_DIRECTION_UPSTREAM = 1;
+  CAUSAL_DIRECTION_DOWNSTREAM = 2;
+}
+
+// Unspecified means the field was omitted. Values match _POLICY_RESULTS.
+enum PolicyResult {
+  POLICY_RESULT_UNSPECIFIED = 0;
+  POLICY_RESULT_CHECKED = 1;
+  POLICY_RESULT_PASSED = 2;
+  POLICY_RESULT_BLOCKED = 3;
+  POLICY_RESULT_EXCEPTION = 4;
+}
+
+message Decision {
+  string decision_id = 1;
+  string category = 2;
+  string scenario = 3;
+  string reasoning = 4;
+  string outcome = 5;
+  double confidence = 6;
+  optional string timestamp = 7;
+  optional string decision_maker = 8;
+  optional string caller_project = 9;
+  optional string caller_agent = 10;
+  optional string run_id = 11;
+  optional string tx_id = 12;
+  optional string policy_id = 13;
+  PolicyResult policy_result = 14;
+  // Every property that is not promoted above.
+  google.protobuf.Struct extra = 15;
+}
+
+message ListDecisionsRequest {
+  optional string category = 1;
+  int32 skip = 2;
+  // 0 means the HTTP default (50). The route allows 1..500.
+  int32 limit = 3;
+}
+
+message ListDecisionsResponse {
+  repeated Decision decisions = 1;
+}
+
+message CausalDistanceRequest {
+  string source = 1;
+  string target = 2;
+}
+
+message WeakestLink {
+  string source = 1;
+  string target = 2;
+  double edge_weight = 3;
+}
+
+message CausalDistance {
+  string source_id = 1;
+  string target_id = 2;
+  repeated string causal_path = 3;
+  int32 causal_hop_count = 4;
+  repeated string intermediate_decisions = 5;
+  double confidence_decay = 6;
+  // Unset when the pair is unreachable. That response is still OK.
+  WeakestLink weakest_link = 7;
+  string interpretation = 8;
+}
+
+message SearchPrecedentsRequest {
+  string scenario = 1;
+  // 0 means the HTTP default (5). The route allows 1..20.
+  int32 limit = 2;
+}
+
+message PrecedentHit {
+  Decision decision = 1;
+  double similarity = 2;
+  bool similarity_present = 3;
+}
+
+message SearchPrecedentsResponse {
+  repeated PrecedentHit hits = 1;
+}
+
+message GetDecisionRequest {
+  string decision_id = 1;
+}
+
+message ChainRequest {
+  string decision_id = 1;
+  CausalDirection direction = 2;
+  // 0 means the HTTP default (5). The route allows 1..20.
+  int32 max_depth = 3;
+}
+
+// Fields _chain_step returns after _annotate_edges fills relationship.
+// There is no caller_agent on a step.
+message CausalStep {
+  string id = 1;
+  string type = 2;
+  string content = 3;
+  string relationship = 4;
+  optional int32 hop = 5;
+  string scenario = 6;
+  string reasoning = 7;
+  string outcome = 8;
+  double confidence = 9;
+  optional string decision_maker = 10;
+  optional string caller_project = 11;
+  optional string run_id = 12;
+  optional string tx_id = 13;
+}
+
+message ChainResponse {
+  string decision_id = 1;
+  CausalDirection direction = 2;
+  repeated CausalStep chain = 3;
+}
+
+message ExplainRequest {
+  string decision_id = 1;
+  // 0 means the HTTP default (5). The route allows 1..20.
+  int32 max_depth = 2;
+}
+
+message ExplainResponse {
+  string decision_id = 1;
+  repeated CausalStep upstream = 2;
+  repeated CausalStep downstream = 3;
+  int32 total_connections = 4;
+}
+
+// Bounds match RecordDecisionRequest. Caller identity is metadata, not fields.
+message RecordDecisionRequest {
+  string category = 1;
+  string scenario = 2;
+  string reasoning = 3;
+  string outcome = 4;
+  // Required. Unset is not confidence 0.
+  optional double confidence = 5;
+  optional string decision_maker = 6;
+  repeated string entities = 7;
+  optional string caused_by = 8;
+  // Empty means CAUSED. Aliases stay strings; the graph stores the canonical type.
+  string relationship = 9;
+  optional string policy_id = 10;
+  PolicyResult policy_result = 11;
+}
+
+message LinkDecisionsRequest {
+  string source_id = 1;
+  string target_id = 2;
+  // Empty means CAUSED.
+  string relationship = 3;
+}
+
+message LinkDecisionsResponse {
+  string source_id = 1;
+  string target_id = 2;
+  string relationship = 3;
+}
+
+message PrecedentsRequest {
+  string decision_id = 1;
+  // 0 means the HTTP default (10). The route allows 1..100.
+  int32 limit = 2;
+}
+
+message ComplianceRequest {
+  string decision_id = 1;
+}
+
+message Violation {
+  string policy_id = 1;
+  string type = 2;
+  google.protobuf.Struct metadata = 3;
+}
+
+message ComplianceResponse {
+  string decision_id = 1;
+  bool compliant = 2;
+  repeated Violation violations = 3;
+}

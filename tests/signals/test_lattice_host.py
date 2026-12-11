@@ -83,7 +83,23 @@ def test_installed_pin_matches_the_v020_protocol_stamp():
     proto = signals_engine.proto_root()
     assert (proto / "zndx" / "engine" / "v1" / "engine.proto").is_file()
     assert (proto / "inference" / "open_inference_grpc.proto").is_file()
-    assert not (ROOT / "semantica" / "signals" / "proto").exists()
+    # Product protos may live here. The engine snapshot may not.
+    assert not (ROOT / "components" / "signals-protocol").exists()
+    gitmodules = ROOT / ".gitmodules"
+    if gitmodules.exists():
+        assert "signals-protocol" not in gitmodules.read_text(encoding="utf-8")
+    vendored = [
+        path
+        for path in (ROOT / "semantica").rglob("*")
+        if path.name
+        in {"engine_pb2.py", "engine_pb2_grpc.py", "open_inference_grpc_pb2.py"}
+    ]
+    assert vendored == []
+    product = ROOT / "semantica" / "signals" / "proto"
+    if product.exists():
+        assert (product / "zndx" / "semantica" / "v1").is_dir()
+        assert list(product.rglob("engine.proto")) == []
+        assert list(product.rglob("*engine_pb2*.py")) == []
 
 
 def test_host_serves_the_shared_faces(isolated_lattice_env):

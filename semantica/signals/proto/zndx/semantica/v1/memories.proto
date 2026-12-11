@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package zndx.semantica.v1;
+
+// GET /api/memories.
+service Memories {
+  rpc List(ListMemoriesRequest) returns (MemoryListResponse);
+}
+
+message ListMemoriesRequest {
+  int32 skip = 1;
+  // 0 means the HTTP default (100). The route allows 1..100.
+  int32 limit = 2;
+}
+
+message Memory {
+  string id = 1;
+  string type = 2;
+  string excerpt = 3;
+  optional string updated_at = 4;
+}
+
+message MemoryListResponse {
+  repeated Memory items = 1;
+  int32 total = 2;
+  int32 skip = 3;
+  int32 limit = 4;
+}

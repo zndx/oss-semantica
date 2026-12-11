@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+package zndx.semantica.v1;
+
+import "google/protobuf/struct.proto";
+
+// POST /api/sparql. Query errors stay in the body.
+service Sparql {
+  rpc Execute(SparqlRequest) returns (SparqlResponse);
+}
+
+message SparqlRequest {
+  string query = 1;
+}
+
+message SparqlResponse {
+  repeated string columns = 1;
+  repeated google.protobuf.Struct rows = 2;
+  int32 total = 3;
+  bool truncated = 4;
+  optional string error = 5;
+  optional int32 error_line = 6;
+  optional int32 error_column = 7;
+}

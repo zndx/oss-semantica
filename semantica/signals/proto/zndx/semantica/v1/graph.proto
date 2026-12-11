@@ -1,0 +1,255 @@
+syntax = "proto3";
+
+package zndx.semantica.v1;
+
+import "google/protobuf/struct.proto";
+import "zndx/semantica/v1/types.proto";
+
+// Prefix /api/graph. Deprecated path-segment twins collapse onto these RPCs.
+service Graph {
+  rpc ListNodes(ListNodesRequest) returns (stream ListNodesChunk);
+  rpc GetNode(GetNodeRequest) returns (Node);
+  rpc GetNeighbors(GetNeighborsRequest) returns (GetNeighborsResponse);
+  rpc ListEdges(ListEdgesRequest) returns (ListEdgesResponse);
+  rpc FindPath(FindPathRequest) returns (Path);
+  rpc SearchNodes(SearchNodesRequest) returns (SearchNodesResponse);
+  rpc DistanceMatrix(DistanceMatrixRequest) returns (DistanceMatrixResponse);
+  rpc SemanticNeighborhood(SemanticNeighborhoodRequest) returns (SemanticNeighborhoodResponse);
+  rpc Stats(StatsRequest) returns (GraphStats);
+  rpc Watch(WatchRequest) returns (stream WatchEvent);
+}
+
+// Unspecified means bfs, the HTTP default.
+enum PathAlgorithm {
+  PATH_ALGORITHM_UNSPECIFIED = 0;
+  PATH_ALGORITHM_BFS = 1;
+  PATH_ALGORITHM_DIJKSTRA = 2;
+}
+
+// Unspecified means relevance, the HTTP default.
+enum SearchRank {
+  SEARCH_RANK_UNSPECIFIED = 0;
+  SEARCH_RANK_RELEVANCE = 1;
+  SEARCH_RANK_PROXIMITY = 2;
+  SEARCH_RANK_HYBRID = 3;
+}
+
+// Unspecified means hops, the HTTP default.
+enum DistanceMetric {
+  DISTANCE_METRIC_UNSPECIFIED = 0;
+  DISTANCE_METRIC_HOPS = 1;
+  DISTANCE_METRIC_WEIGHTED = 2;
+  DISTANCE_METRIC_SEMANTIC = 3;
+}
+
+// Values GraphSession.handle_graph_mutation recognizes.
+enum GraphWatchEvent {
+  GRAPH_WATCH_EVENT_UNSPECIFIED = 0;
+  GRAPH_WATCH_EVENT_ADD_NODE = 1;
+  GRAPH_WATCH_EVENT_UPDATE_NODE = 2;
+  GRAPH_WATCH_EVENT_REMOVE_NODE = 3;
+  GRAPH_WATCH_EVENT_DELETE_NODE = 4;
+  GRAPH_WATCH_EVENT_ADD_EDGE = 5;
+  GRAPH_WATCH_EVENT_UPDATE_EDGE = 6;
+  GRAPH_WATCH_EVENT_REMOVE_EDGE = 7;
+  GRAPH_WATCH_EVENT_DELETE_EDGE = 8;
+  GRAPH_WATCH_EVENT_RELOAD_GRAPH = 9;
+  GRAPH_WATCH_EVENT_RESET_GRAPH = 10;
+}
+
+message BoundingBox {
+  double min_x = 1;
+  double min_y = 2;
+  double max_x = 3;
+  double max_y = 4;
+}
+
+message ListNodesRequest {
+  // Query key is type. node_type is ignored by the route.
+  optional string type = 1;
+  optional string search = 2;
+  BoundingBox bbox = 3;
+  int32 skip = 4;
+  // 0 means the HTTP default (100). The route allows 1..5000.
+  int32 limit = 5;
+  optional string cursor = 6;
+}
+
+message ListNodesChunk {
+  // page_header is true on the first message only.
+  bool page_header = 1;
+  int32 total = 2;
+  int32 skip = 3;
+  int32 limit = 4;
+  string next_cursor = 5;
+  bool has_more = 6;
+  repeated Node nodes = 7;
+}
+
+message GetNodeRequest {
+  string node_id = 1;
+}
+
+message GetNeighborsRequest {
+  string node_id = 1;
+  // 0 means the HTTP default (1). The route allows 1..5.
+  int32 depth = 2;
+}
+
+message Neighbor {
+  string id = 1;
+  string type = 2;
+  string content = 3;
+  string relationship = 4;
+  double weight = 5;
+  int32 hop = 6;
+}
+
+message GetNeighborsResponse {
+  repeated Neighbor neighbors = 1;
+}
+
+message ListEdgesRequest {
+  // Query key is type. edge_type is ignored by the route.
+  optional string type = 1;
+  optional string source = 2;
+  optional string target = 3;
+  int32 skip = 4;
+  // 0 means the HTTP default (100). The route allows 1..5000.
+  int32 limit = 5;
+  optional string cursor = 6;
+}
+
+message ListEdgesResponse {
+  repeated Edge edges = 1;
+  int32 total = 2;
+  int32 skip = 3;
+  int32 limit = 4;
+  string next_cursor = 5;
+  bool has_more = 6;
+}
+
+message FindPathRequest {
+  string source = 1;
+  string target = 2;
+  PathAlgorithm algorithm = 3;
+  // Unset means directed, the HTTP default.
+  optional bool directed = 4;
+}
+
+message Path {
+  string source = 1;
+  string target = 2;
+  PathAlgorithm algorithm = 3;
+  repeated string path = 4;
+  repeated string edge_ids = 5;
+  double total_weight = 6;
+  bool directed = 7;
+  int32 hop_count = 8;
+  string distance_band = 9;
+  optional double semantic_similarity = 10;
+  optional double path_coherence_score = 11;
+  optional double confidence_decay = 12;
+  optional string bottleneck_node = 13;
+  int32 alternative_path_count = 14;
+  string interpretation = 15;
+}
+
+message SearchNodesRequest {
+  string query = 1;
+  // 0 means the HTTP default (20). The route allows 1..200.
+  int32 limit = 2;
+  optional string node_type = 3;
+  optional double min_confidence = 4;
+  repeated string tags = 5;
+  optional string anchor_node = 6;
+  optional int32 max_hops = 7;
+  SearchRank rank_by = 8;
+}
+
+message SearchHit {
+  Node node = 1;
+  double score = 2;
+  optional int32 hop_distance = 3;
+  optional double semantic_similarity = 4;
+}
+
+message SearchNodesResponse {
+  repeated SearchHit results = 1;
+  int32 total = 2;
+  string query = 3;
+}
+
+message DistanceMatrixRequest {
+  repeated string node_ids = 1;
+  DistanceMetric metric = 2;
+}
+
+// One directed row of DistanceMatrix. cells[j] is the distance from this
+// row's node to nodes[j]. present[j] is false when the HTTP cell was null.
+// hops and weighted fill (i, j) and (j, i) independently (graph.py #1725).
+// Semantic writes the same value both ways. Do not assume a symmetric row.
+message DistanceRow {
+  repeated double cells = 1;
+  repeated bool present = 2;
+}
+
+message UnreachablePair {
+  string source = 1;
+  string target = 2;
+}
+
+message DistanceMatrixResponse {
+  repeated string nodes = 1;
+  DistanceMetric metric = 2;
+  repeated DistanceRow matrix = 3;
+  repeated UnreachablePair unreachable_pairs = 4;
+  double computation_time_ms = 5;
+}
+
+message SemanticNeighborhoodRequest {
+  string node_id = 1;
+  // 0 means the HTTP default (20). The route allows 1..200.
+  int32 top_k = 2;
+  double min_similarity = 3;
+}
+
+message SemanticNeighbor {
+  string id = 1;
+  string type = 2;
+  string content = 3;
+  double similarity = 4;
+  optional int32 hop_distance = 5;
+}
+
+message SemanticNeighborhoodResponse {
+  string anchor_node = 1;
+  repeated SemanticNeighbor neighbors = 2;
+  int32 total = 3;
+}
+
+message StatsRequest {}
+
+message GraphStats {
+  int32 node_count = 1;
+  int32 edge_count = 2;
+  map<string, int32> node_types = 3;
+  map<string, int32> edge_types = 4;
+  double density = 5;
+}
+
+message WatchRequest {}
+
+message WatchEvent {
+  // WS connection_ack. True only on the first event.
+  bool connected = 1;
+  bool heartbeat = 2;
+  bool resync_required = 3;
+  GraphWatchEvent event_type = 4;
+  string entity_id = 5;
+  oneof payload {
+    Node node = 6;
+    Edge edge = 7;
+    google.protobuf.Struct extra = 8;
+  }
+}

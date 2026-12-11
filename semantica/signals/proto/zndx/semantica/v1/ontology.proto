@@ -1,0 +1,657 @@
+syntax = "proto3";
+
+package zndx.semantica.v1;
+
+import "google/protobuf/struct.proto";
+import "zndx/semantica/v1/types.proto";
+
+// Prefix /api/ontology. IRI fields are strings. Shadowed alignment handlers
+// are not RPCs. GetEntityAlignments is the live entity path.
+service Ontology {
+  rpc ListRegistry(ListRegistryRequest) returns (ListRegistryResponse);
+  rpc Preview(stream PreviewRequest) returns (OntologyPreview);
+  rpc Load(stream LoadOntologyRequest) returns (LoadResult);
+  rpc Create(CreateOntologyRequest) returns (LoadResult);
+  rpc Search(SearchOntologyRequest) returns (SearchOntologyResponse);
+  rpc GetGraph(GetOntologyGraphRequest) returns (OntologyGraph);
+  rpc GetEntity(GetEntityRequest) returns (EntityDetail);
+  rpc ListSkosSchemes(ListSkosSchemesRequest) returns (ListSkosSchemesResponse);
+  rpc SearchSkos(SearchSkosRequest) returns (SearchOntologyResponse);
+  rpc GetSkosConcept(GetSkosConceptRequest) returns (SkosConcept);
+  rpc ListAlignments(ListAlignmentsRequest) returns (ListAlignmentsResponse);
+  rpc UpsertAlignment(UpsertAlignmentRequest) returns (OntologyAlignment);
+  rpc DeleteAlignment(DeleteAlignmentRequest) returns (DeleteAlignmentResponse);
+  rpc SuggestAlignments(SuggestAlignmentsRequest) returns (SuggestAlignmentsResponse);
+  rpc Health(OntologyHealthRequest) returns (OntologyHealth);
+  rpc GenerateShacl(GenerateShaclRequest) returns (ShaclGenerateResponse);
+  rpc ListShaclShapes(ListShaclShapesRequest) returns (ShaclShapesResponse);
+  rpc ValidateShacl(stream ValidateShaclRequest) returns (ShaclValidationResponse);
+  rpc Remove(RemoveOntologyRequest) returns (RemoveOntologyResponse);
+  rpc Toggle(ToggleOntologyRequest) returns (ToggleResponse);
+  rpc Refresh(RefreshOntologyRequest) returns (RefreshResult);
+  rpc SaveDraft(SaveDraftRequest) returns (Draft);
+  rpc ListDrafts(ListDraftsRequest) returns (ListDraftsResponse);
+  rpc GetDraft(GetDraftRequest) returns (Draft);
+  rpc Propose(ProposeRequest) returns (Proposal);
+  rpc ListProposals(ListProposalsRequest) returns (ListProposalsResponse);
+  rpc GetProposal(GetProposalRequest) returns (Proposal);
+  rpc Approve(ApproveProposalRequest) returns (ApproveProposalResponse);
+  rpc Reject(RejectProposalRequest) returns (RejectProposalResponse);
+  rpc Publish(PublishProposalRequest) returns (PublishProposalResponse);
+  rpc Comment(CommentRequest) returns (CommentResponse);
+  rpc ListVersions(ListVersionsRequest) returns (ListVersionsResponse);
+  rpc CompareVersions(CompareVersionsRequest) returns (CompareVersionsResponse);
+  rpc GetEntityAlignments(GetEntityAlignmentsRequest) returns (GetEntityAlignmentsResponse);
+}
+
+// Unspecified on a registry filter means do not filter.
+enum OntologyStatus {
+  ONTOLOGY_STATUS_UNSPECIFIED = 0;
+  ONTOLOGY_STATUS_PUBLISHED = 1;
+  ONTOLOGY_STATUS_DRAFT = 2;
+  ONTOLOGY_STATUS_EXTERNAL = 3;
+}
+
+// Unspecified means scratch, the HTTP default.
+enum OntologyCreateMode {
+  ONTOLOGY_CREATE_UNSPECIFIED = 0;
+  ONTOLOGY_CREATE_SCRATCH = 1;
+  ONTOLOGY_CREATE_DATA = 2;
+  ONTOLOGY_CREATE_TEXT = 3;
+}
+
+// HTTP literals: owl:equivalentClass, owl:equivalentProperty,
+// skos:exactMatch, skos:closeMatch, skos:broadMatch,
+// skos:narrowMatch, skos:relatedMatch.
+enum AlignmentRelation {
+  ALIGNMENT_RELATION_UNSPECIFIED = 0;
+  ALIGNMENT_RELATION_OWL_EQUIVALENT_CLASS = 1;
+  ALIGNMENT_RELATION_OWL_EQUIVALENT_PROPERTY = 2;
+  ALIGNMENT_RELATION_SKOS_EXACT_MATCH = 3;
+  ALIGNMENT_RELATION_SKOS_CLOSE_MATCH = 4;
+  ALIGNMENT_RELATION_SKOS_BROAD_MATCH = 5;
+  ALIGNMENT_RELATION_SKOS_NARROW_MATCH = 6;
+  ALIGNMENT_RELATION_SKOS_RELATED_MATCH = 7;
+}
+
+enum HealthStatus {
+  HEALTH_STATUS_UNSPECIFIED = 0;
+  HEALTH_STATUS_OK = 1;
+  HEALTH_STATUS_WARNING = 2;
+  HEALTH_STATUS_CRITICAL = 3;
+  HEALTH_STATUS_UNAVAILABLE = 4;
+}
+
+enum HealthIssueSeverity {
+  HEALTH_ISSUE_UNSPECIFIED = 0;
+  HEALTH_ISSUE_INFO = 1;
+  HEALTH_ISSUE_WARNING = 2;
+  HEALTH_ISSUE_CRITICAL = 3;
+}
+
+// Unspecified means strict, the HTTP default.
+enum ShaclQuality {
+  SHACL_QUALITY_UNSPECIFIED = 0;
+  SHACL_QUALITY_STANDARD = 1;
+  SHACL_QUALITY_STRICT = 2;
+}
+
+enum ShaclStatus {
+  SHACL_STATUS_UNSPECIFIED = 0;
+  SHACL_STATUS_SUCCESS = 1;
+  SHACL_STATUS_UNAVAILABLE = 2;
+  SHACL_STATUS_ERROR = 3;
+}
+
+enum ProposalState {
+  PROPOSAL_STATE_UNSPECIFIED = 0;
+  PROPOSAL_STATE_DRAFT = 1;
+  PROPOSAL_STATE_PROPOSED = 2;
+  PROPOSAL_STATE_APPROVED = 3;
+  PROPOSAL_STATE_PUBLISHED = 4;
+  PROPOSAL_STATE_REJECTED = 5;
+}
+
+enum VersionState {
+  VERSION_STATE_UNSPECIFIED = 0;
+  VERSION_STATE_DRAFT = 1;
+  VERSION_STATE_PUBLISHED = 2;
+}
+
+message ListRegistryRequest {
+  optional string q = 1;
+  OntologyStatus status = 2;
+  optional string format = 3;
+}
+
+message OntologyEntry {
+  string uri = 1;
+  string name = 2;
+  optional string description = 3;
+  string format = 4;
+  OntologyStatus status = 5;
+  optional string source_url = 6;
+  optional string version = 7;
+  int32 class_count = 8;
+  int32 concept_count = 9;
+  int32 property_count = 10;
+  string loaded_at = 11;
+  bool enabled = 12;
+  repeated string tags = 13;
+}
+
+message ListRegistryResponse {
+  repeated OntologyEntry entries = 1;
+}
+
+// First message carries url and format. Later messages carry content.
+message PreviewRequest {
+  optional string url = 1;
+  optional string format = 2;
+  bytes content = 3;
+}
+
+message OntologyPreview {
+  string uri = 1;
+  string name = 2;
+  optional string description = 3;
+  optional string namespace = 4;
+  optional string version = 5;
+  optional string license = 6;
+  string format = 7;
+  int32 estimated_triples = 8;
+  optional string source_url = 9;
+}
+
+// First message carries the header. Later messages carry content.
+message LoadOntologyRequest {
+  optional string url = 1;
+  optional string format = 2;
+  optional string name = 3;
+  optional string description = 4;
+  repeated string tags = 5;
+  bytes content = 6;
+}
+
+message LoadResult {
+  string status = 1;
+  string uri = 2;
+  string name = 3;
+  int32 nodes_added = 4;
+  int32 edges_added = 5;
+  string format = 6;
+}
+
+message CreateOntologyRequest {
+  OntologyCreateMode mode = 1;
+  string namespace = 2;
+  string name = 3;
+  optional string description = 4;
+  repeated string tags = 5;
+  optional string sample_data = 6;
+  optional string schema_text = 7;
+  optional string provider = 8;
+  optional string model = 9;
+}
+
+message SearchOntologyRequest {
+  string q = 1;
+  optional string entity_type = 2;
+  // 0 means the HTTP default (50). The route allows 1..200.
+  int32 limit = 3;
+}
+
+message OntologySearchHit {
+  string uri = 1;
+  string label = 2;
+  string type = 3;
+  string entity_type = 4;
+  optional string definition = 5;
+  optional string source_ontology = 6;
+  optional string namespace_prefix = 7;
+}
+
+message SearchOntologyResponse {
+  repeated OntologySearchHit hits = 1;
+}
+
+message GetOntologyGraphRequest {
+  string uri = 1;
+}
+
+// Node carries the vector contract. entity_type is the ontology class of it.
+message OntologyGraphNode {
+  Node node = 1;
+  string entity_type = 2;
+}
+
+message OntologyGraph {
+  string uri = 1;
+  repeated OntologyGraphNode nodes = 2;
+  repeated Edge edges = 3;
+}
+
+message GetEntityRequest {
+  string entity_uri = 1;
+}
+
+message EntityDetail {
+  string uri = 1;
+  string label = 2;
+  string type = 3;
+  string entity_type = 4;
+  optional string definition = 5;
+  optional string source_ontology = 6;
+  optional string owning_ontology = 7;
+  repeated string superclasses = 8;
+  repeated string subclasses = 9;
+  repeated string domain = 10;
+  repeated string range = 11;
+  int32 instance_count = 12;
+  google.protobuf.Struct properties = 13;
+}
+
+message ListSkosSchemesRequest {}
+
+message SkosScheme {
+  string uri = 1;
+  string title = 2;
+  optional string description = 3;
+  int32 concept_count = 4;
+}
+
+message ListSkosSchemesResponse {
+  repeated SkosScheme schemes = 1;
+}
+
+message SearchSkosRequest {
+  string query = 1;
+  optional string scheme_uri = 2;
+}
+
+message GetSkosConceptRequest {
+  string concept_uri = 1;
+}
+
+message SkosConcept {
+  string uri = 1;
+  string pref_label = 2;
+  repeated string alt_labels = 3;
+  repeated string hidden_labels = 4;
+  optional string definition = 5;
+  optional string scope_note = 6;
+  optional string editorial_note = 7;
+  repeated string broader = 8;
+  repeated string narrower = 9;
+  repeated string related = 10;
+  repeated string exact_match = 11;
+  repeated string close_match = 12;
+  repeated string broad_match = 13;
+  repeated string narrow_match = 14;
+  optional string scheme_uri = 15;
+}
+
+message ListAlignmentsRequest {
+  optional string uri = 1;
+}
+
+message OntologyAlignment {
+  string id = 1;
+  string source_uri = 2;
+  string source_label = 3;
+  string target_uri = 4;
+  string target_label = 5;
+  AlignmentRelation relation = 6;
+  string predicate_uri = 7;
+  double confidence = 8;
+  optional string provenance = 9;
+  optional string source = 10;
+  optional string reviewer = 11;
+  string created_at = 12;
+  string updated_at = 13;
+}
+
+message ListAlignmentsResponse {
+  repeated OntologyAlignment alignments = 1;
+}
+
+message UpsertAlignmentRequest {
+  string source_uri = 1;
+  optional string source_label = 2;
+  string target_uri = 3;
+  optional string target_label = 4;
+  AlignmentRelation relation = 5;
+  // Unset means 1. Zero is a real confidence.
+  optional double confidence = 6;
+  optional string provenance = 7;
+  optional string source = 8;
+  optional string reviewer = 9;
+}
+
+message DeleteAlignmentRequest {
+  string id = 1;
+}
+
+message DeleteAlignmentResponse {
+  string status = 1;
+  string id = 2;
+}
+
+message SuggestAlignmentsRequest {
+  optional string source_ontology_uri = 1;
+  optional string target_ontology_uri = 2;
+  // Unset means 0.65. Zero is a real threshold.
+  optional double threshold = 3;
+  // 0 means the HTTP default (25). The route allows 1..100.
+  int32 limit = 4;
+}
+
+message AlignmentSuggestion {
+  string source_uri = 1;
+  string source_label = 2;
+  string target_uri = 3;
+  string target_label = 4;
+  AlignmentRelation relation = 5;
+  double score = 6;
+  double label_similarity = 7;
+  optional double embedding_similarity = 8;
+  string reason = 9;
+}
+
+message SuggestAlignmentsResponse {
+  repeated AlignmentSuggestion suggestions = 1;
+}
+
+message OntologyHealthRequest {
+  string uri = 1;
+}
+
+message HealthDimension {
+  string key = 1;
+  string label = 2;
+  double score = 3;
+  HealthStatus status = 4;
+  string detail = 5;
+}
+
+message HealthIssue {
+  string id = 1;
+  HealthIssueSeverity severity = 2;
+  string category = 3;
+  optional string entity_uri = 4;
+  optional string entity_label = 5;
+  string message = 6;
+  optional string action = 7;
+}
+
+message OntologyHealth {
+  string uri = 1;
+  string name = 2;
+  double total_score = 3;
+  repeated HealthDimension dimensions = 4;
+  repeated HealthIssue issues = 5;
+  string generated_at = 6;
+}
+
+message GenerateShaclRequest {
+  string uri = 1;
+  ShaclQuality quality_tier = 2;
+}
+
+message ShaclGenerateResponse {
+  string uri = 1;
+  string shacl_turtle = 2;
+  int32 shape_count = 3;
+  string generated_at = 4;
+}
+
+message ListShaclShapesRequest {
+  string uri = 1;
+}
+
+message ShaclShape {
+  string id = 1;
+  optional string target_class = 2;
+  int32 constraint_count = 3;
+  repeated string constraints = 4;
+  int32 violation_count = 5;
+}
+
+message ShaclShapesResponse {
+  string uri = 1;
+  repeated ShaclShape shapes = 2;
+  string shacl_turtle = 3;
+  string generated_at = 4;
+}
+
+// First message carries uri. Later messages carry shacl_turtle.
+// The turtle cap is SEMANTICA_MAX_SHACL_TURTLE_BYTES (32 MiB in the lab).
+message ValidateShaclRequest {
+  optional string uri = 1;
+  bytes shacl_turtle = 2;
+}
+
+message ShaclViolation {
+  optional string node = 1;
+  optional string path = 2;
+  string severity = 3;
+  string message = 4;
+  optional string focus_node = 5;
+  optional string source_shape = 6;
+}
+
+message ShaclValidationResponse {
+  optional string uri = 1;
+  bool conforms = 2;
+  ShaclStatus status = 3;
+  string message = 4;
+  repeated ShaclViolation violations = 5;
+  optional string report_text = 6;
+}
+
+message RemoveOntologyRequest {
+  string ontology_uri = 1;
+}
+
+message RemoveOntologyResponse {
+  string status = 1;
+  string uri = 2;
+}
+
+message ToggleOntologyRequest {
+  string ontology_uri = 1;
+}
+
+message ToggleResponse {
+  string uri = 1;
+  bool enabled = 2;
+}
+
+message RefreshOntologyRequest {
+  string ontology_uri = 1;
+}
+
+message RefreshResult {
+  string status = 1;
+  string uri = 2;
+  int32 nodes_added = 3;
+  int32 edges_added = 4;
+}
+
+message DraftDiff {
+  repeated string added_classes = 1;
+  repeated string removed_classes = 2;
+  google.protobuf.Struct modified_classes = 3;
+  repeated string added_properties = 4;
+  repeated string removed_properties = 5;
+  google.protobuf.Struct modified_properties = 6;
+  repeated google.protobuf.Struct added_restrictions = 7;
+  repeated google.protobuf.Struct removed_restrictions = 8;
+  repeated google.protobuf.Struct added_axioms = 9;
+  repeated google.protobuf.Struct removed_axioms = 10;
+  google.protobuf.Struct annotation_changes = 11;
+}
+
+message SaveDraftRequest {
+  string ontology_uri = 1;
+  DraftDiff diff = 2;
+  string author = 3;
+  optional string summary = 4;
+  optional string timestamp = 5;
+}
+
+message Draft {
+  string draft_id = 1;
+  string ontology_uri = 2;
+  DraftDiff diff = 3;
+  string author = 4;
+  optional string summary = 5;
+  string created_at = 6;
+  string updated_at = 7;
+}
+
+message ListDraftsRequest {
+  string ontology_uri = 1;
+}
+
+message ListDraftsResponse {
+  repeated Draft drafts = 1;
+}
+
+message GetDraftRequest {
+  string draft_id = 1;
+}
+
+message ProposeRequest {
+  string draft_id = 1;
+  string ontology_uri = 2;
+  string summary = 3;
+  optional string reviewer = 4;
+}
+
+message Comment {
+  string id = 1;
+  string element_uri = 2;
+  string text = 3;
+  string author = 4;
+  string created_at = 5;
+}
+
+message Proposal {
+  string proposal_id = 1;
+  string draft_id = 2;
+  string ontology_uri = 3;
+  string summary = 4;
+  string author = 5;
+  optional string reviewer = 6;
+  ProposalState state = 7;
+  google.protobuf.Struct impact_analysis = 8;
+  google.protobuf.Struct shacl_validation = 9;
+  string created_at = 10;
+  string updated_at = 11;
+  repeated Comment comments = 12;
+}
+
+message ListProposalsRequest {
+  optional string ontology_uri = 1;
+  // Unspecified does not filter.
+  ProposalState state = 2;
+}
+
+message ListProposalsResponse {
+  repeated Proposal proposals = 1;
+}
+
+message GetProposalRequest {
+  string proposal_id = 1;
+}
+
+message ApproveProposalRequest {
+  string proposal_id = 1;
+}
+
+message ApproveProposalResponse {
+  string status = 1;
+  string proposal_id = 2;
+}
+
+message RejectProposalRequest {
+  string proposal_id = 1;
+}
+
+message RejectProposalResponse {
+  string status = 1;
+  string proposal_id = 2;
+}
+
+message PublishProposalRequest {
+  string proposal_id = 1;
+}
+
+message PublishProposalResponse {
+  string status = 1;
+  string proposal_id = 2;
+  string version = 3;
+  int32 nodes_added = 4;
+  int32 edges_added = 5;
+}
+
+message CommentRequest {
+  string proposal_id = 1;
+  string element_uri = 2;
+  string text = 3;
+  string author = 4;
+}
+
+message CommentResponse {
+  string status = 1;
+  string comment_id = 2;
+}
+
+message ListVersionsRequest {
+  string ontology_uri = 1;
+}
+
+message Version {
+  string version_id = 1;
+  string ontology_uri = 2;
+  VersionState state = 3;
+  string author = 4;
+  string date = 5;
+  google.protobuf.Struct diff_summary = 6;
+}
+
+message ListVersionsResponse {
+  repeated Version versions = 1;
+}
+
+message CompareVersionsRequest {
+  string ontology_uri = 1;
+  string version1 = 2;
+  string version2 = 3;
+}
+
+message CompareVersionsResponse {
+  string version1 = 1;
+  string version2 = 2;
+  google.protobuf.Struct metadata_changes = 3;
+  google.protobuf.Struct class_changes = 4;
+  google.protobuf.Struct property_changes = 5;
+  google.protobuf.Struct restriction_changes = 6;
+  google.protobuf.Struct axiom_changes = 7;
+}
+
+message GetEntityAlignmentsRequest {
+  string entity_uri = 1;
+}
+
+// Projected AlignmentResponse: source=source_uri, predicate=relation, target=target_uri.
+message EntityAlignment {
+  string source = 1;
+  string predicate = 2;
+  string target = 3;
+}
+
+message GetEntityAlignmentsResponse {
+  repeated EntityAlignment alignments = 1;
+}

@@ -1,0 +1,42 @@
+syntax = "proto3";
+
+package zndx.semantica.v1;
+
+// Prefix /api/markdown. kind and id stay nested under resource.
+service Markdown {
+  rpc Read(ReadMarkdownRequest) returns (MarkdownDocument);
+  rpc Apply(ApplyMarkdownRequest) returns (MarkdownDocument);
+}
+
+enum MarkdownKind {
+  MARKDOWN_KIND_UNSPECIFIED = 0;
+  MARKDOWN_KIND_CONTEXT_NODE = 1;
+  MARKDOWN_KIND_AGENT_MEMORY = 2;
+}
+
+message MarkdownResource {
+  MarkdownKind kind = 1;
+  string id = 2;
+}
+
+message ReadMarkdownRequest {
+  MarkdownKind kind = 1;
+  string resource_id = 2;
+}
+
+message ApplyMarkdownRequest {
+  MarkdownKind kind = 1;
+  string resource_id = 2;
+  string markdown = 3;
+  string expected_revision = 4;
+}
+
+message MarkdownDocument {
+  MarkdownResource resource = 1;
+  string source = 2;
+  string body = 3;
+  string revision = 4;
+  bool editable = 5;
+  // Unset on Read. Set on Apply.
+  optional bool changed = 6;
+}

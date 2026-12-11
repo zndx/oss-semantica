@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package zndx.semantica.v1;
+
+import "google/protobuf/empty.proto";
+
+// Prefix /api/annotations. Delete is HTTP 204.
+service Annotations {
+  rpc List(ListAnnotationsRequest) returns (ListAnnotationsResponse);
+  rpc Create(CreateAnnotationRequest) returns (Annotation);
+  rpc Delete(DeleteAnnotationRequest) returns (google.protobuf.Empty);
+}
+
+message ListAnnotationsRequest {
+  optional string node_id = 1;
+}
+
+message Annotation {
+  string annotation_id = 1;
+  string node_id = 2;
+  string content = 3;
+  repeated string tags = 4;
+  string visibility = 5;
+  string created_at = 6;
+}
+
+message ListAnnotationsResponse {
+  repeated Annotation annotations = 1;
+}
+
+message CreateAnnotationRequest {
+  string node_id = 1;
+  string content = 2;
+  repeated string tags = 3;
+  // Empty means public.
+  string visibility = 4;
+}
+
+message DeleteAnnotationRequest {
+  string annotation_id = 1;
+}

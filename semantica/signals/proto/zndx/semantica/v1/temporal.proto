@@ -1,0 +1,87 @@
+syntax = "proto3";
+
+package zndx.semantica.v1;
+
+import "google/protobuf/struct.proto";
+
+// Prefix /api/temporal. metric here is a string, not DistanceMetric.
+service Temporal {
+  rpc Snapshot(SnapshotRequest) returns (SnapshotResponse);
+  rpc Diff(DiffRequest) returns (DiffResponse);
+  rpc Patterns(PatternsRequest) returns (PatternsResponse);
+  rpc Bounds(BoundsRequest) returns (BoundsResponse);
+  rpc DistanceHistory(DistanceHistoryRequest) returns (DistanceHistoryResponse);
+}
+
+message SnapshotRequest {
+  // Empty means now. A bad value is treated as now by the route.
+  optional string at = 1;
+}
+
+message SnapshotResponse {
+  string timestamp = 1;
+  repeated string active_node_ids = 2;
+  int32 active_node_count = 3;
+}
+
+message DiffRequest {
+  string from_time = 1;
+  string to_time = 2;
+}
+
+message DiffResponse {
+  string from_time = 1;
+  string to_time = 2;
+  repeated string added_nodes = 3;
+  repeated string removed_nodes = 4;
+}
+
+message PatternsRequest {}
+
+message PatternsResponse {
+  repeated google.protobuf.Struct patterns = 1;
+}
+
+message BoundsRequest {}
+
+message BoundsResponse {
+  optional string min = 1;
+  optional string max = 2;
+}
+
+enum DistanceEventType {
+  DISTANCE_EVENT_UNSPECIFIED = 0;
+  DISTANCE_EVENT_CONVERGENCE = 1;
+  DISTANCE_EVENT_DIVERGENCE = 2;
+  DISTANCE_EVENT_DISCONNECTED = 3;
+  DISTANCE_EVENT_RECONNECTED = 4;
+}
+
+message DistanceHistoryRequest {
+  string source = 1;
+  string target = 2;
+  // Empty means hops. The route accepts hops or weighted.
+  string metric = 3;
+}
+
+message DistanceSnapshot {
+  string timestamp = 1;
+  optional int32 hop_count = 2;
+  string distance_band = 3;
+}
+
+message DistanceEvent {
+  string timestamp = 1;
+  DistanceEventType event_type = 2;
+  optional int32 hop_count_before = 3;
+  optional int32 hop_count_after = 4;
+  string description = 5;
+}
+
+message DistanceHistoryResponse {
+  string source_id = 1;
+  string target_id = 2;
+  string metric = 3;
+  repeated DistanceSnapshot history = 4;
+  repeated DistanceEvent events = 5;
+}
