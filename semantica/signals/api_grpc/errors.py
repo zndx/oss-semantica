@@ -9,7 +9,6 @@ import socket
 import urllib.error
 import urllib.parse
 from dataclasses import dataclass
-from types import SimpleNamespace
 from typing import Any
 
 import grpc
@@ -17,7 +16,6 @@ import grpc
 from semantica.signals.api import (
     HttpError,
     caller_limit_error,
-    forwarded_caller,
     status_text,
 )
 from semantica.signals.api_grpc.metrics import (
@@ -143,17 +141,15 @@ def _conflict_revision(detail: str) -> str:
 
 
 def _abort(context, code: grpc.StatusCode, message: str, metadata: tuple) -> None:
-    if metadata:
-        setter = getattr(context, "set_trailing_metadata", None)
-        if callable(setter):
-            setter(metadata)
-        abort_with = getattr(context, "abort_with_status", None)
-        if callable(abort_with):
-            abort_with(
-                SimpleNamespace(code=code, details=message, trailing_metadata=metadata)
-            )
-            return
-    context.abort(code, message)
+    if not metadata:
+        context.abort(code, message)
+        return
+    # grpc.Status accepts no constructor arguments in this install.
+    status = grpc.Status()
+    status.code = code
+    status.details = message
+    status.trailing_metadata = metadata
+    context.abort_with_status(status)
 
 
 def abort_conflict(context, exc: HttpError) -> None:
@@ -190,23 +186,23 @@ def upstream(
     raw: bool = False,
 ) -> tuple[int, Any]:
     """One HTTP call. ``call`` does not retry; this does not either."""
-    with forwarded_caller(headers):
-        try:
-            return api.call(
-                method,
-                path,
-                payload,
-                timeout=timeout,
-                data=data,
-                content_type=content_type,
-                raw=raw,
-            )
-        except HttpError as exc:
-            if exc.http_status == 409:
-                abort_conflict(context, exc)
-            abort_upstream(context, exc)
-        except Exception as exc:
-            abort_upstream(context, exc)
+    try:
+        return api.call(
+            method,
+            path,
+            payload,
+            timeout=timeout,
+            data=data,
+            content_type=content_type,
+            raw=raw,
+            caller_headers=headers,
+        )
+    except HttpError as exc:
+        if exc.http_status == 409:
+            abort_conflict(context, exc)
+        abort_upstream(context, exc)
+    except Exception as exc:
+        abort_upstream(context, exc)
     raise RuntimeError("upstream abort did not raise")
 
 

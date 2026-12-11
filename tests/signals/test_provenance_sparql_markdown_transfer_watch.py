@@ -560,6 +560,29 @@ def test_sparql_rows_and_a_peer_deadline(monkeypatch):
     assert json_format.MessageToDict(response.rows[0]) == {"result": None}
 
 
+def test_no_deadline_sentinel_uses_the_route_default(monkeypatch):
+    seen = _install(
+        monkeypatch,
+        [
+            _Response(
+                200,
+                json.dumps(
+                    {"columns": [], "rows": [], "total": 0, "truncated": False}
+                ).encode(),
+            )
+        ],
+    )
+    servicer = sparql_mod.build_native_service().servicer
+
+    servicer.Execute(
+        sparql_pb2.SparqlRequest(query="ASK {}"),
+        Context(remaining=9e18),
+    )
+
+    _request, timeout = seen[0]
+    assert timeout == 30.0
+
+
 def test_sparql_is_not_retried_when_the_connection_is_refused(monkeypatch):
     refused = urllib.error.URLError(ConnectionRefusedError(111, "refused"))
     seen = _install(monkeypatch, [refused, refused])
@@ -963,6 +986,87 @@ def test_watch_cancel_releases_the_subscriber_slot(sockets):
         context.cancel()
         assert watch_subscribers.value() == 0
         assert _wait_until(lambda: sockets and sockets[0][2].closed)
+    finally:
+        stream.close()
+        reset_metrics()
+
+
+def test_watch_keeps_a_bad_vector_and_uses_the_session_weight(sockets):
+    servicer = watch_mod.build_native_service().servicer
+    stream = servicer.Watch(graph_pb2.WatchRequest(), Context())
+    try:
+        assert _wait_until(lambda: len(sockets) >= 1)
+        sock = sockets[0][2]
+        sock.push(json.dumps({"event": "connection_ack", "data": {"connected": True}}))
+        assert _next(stream).connected is True
+        sock.push(
+            json.dumps(
+                {
+                    "event": "graph_mutation",
+                    "data": {
+                        "event_type": "ADD_NODE",
+                        "entity_id": "n1",
+                        "payload": {
+                            "id": "n1",
+                            "type": "entity",
+                            "properties": {"embedding": ["nope"], "kept": "yes"},
+                        },
+                    },
+                }
+            )
+        )
+        added = _next(stream)
+        props = json_format.MessageToDict(added.node.properties)
+        assert props["embedding"] == ["nope"]
+        assert "embedding" not in added.node.vectors
+        sock.push(
+            json.dumps(
+                {
+                    "event": "graph_mutation",
+                    "data": {
+                        "event_type": "ADD_EDGE",
+                        "entity_id": "e1",
+                        "payload": {
+                            "source_id": "n1",
+                            "target_id": "n2",
+                            "weight": "nope",
+                        },
+                    },
+                }
+            )
+        )
+        edge = _next(stream)
+        assert edge.edge.weight == 1.0
+    finally:
+        stream.close()
+
+
+def test_watch_handshake_403_is_unauthenticated(monkeypatch):
+    pytest.importorskip("websockets")
+    import importlib
+
+    from websockets.datastructures import Headers
+    from websockets.exceptions import InvalidStatus
+    from websockets.http11 import Response
+
+    opened = {"n": 0}
+
+    def connect(*args, **kwargs):
+        opened["n"] += 1
+        raise InvalidStatus(Response(403, "Forbidden", Headers()))
+
+    ws_client = importlib.import_module("websockets.sync.client")
+    monkeypatch.setattr(ws_client, "connect", connect)
+    reset_metrics()
+    servicer = watch_mod.build_native_service().servicer
+    stream = servicer.Watch(graph_pb2.WatchRequest(), Context())
+    try:
+        with pytest.raises(Abort) as err:
+            _next(stream)
+        assert err.value.code == grpc.StatusCode.UNAUTHENTICATED
+        assert watch_subscribers.value() == 0
+        time.sleep(0.2)
+        assert opened["n"] == 1
     finally:
         stream.close()
         reset_metrics()

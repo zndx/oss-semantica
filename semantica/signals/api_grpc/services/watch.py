@@ -106,6 +106,10 @@ def open_graph_socket(url: str, headers: dict[str, str]):
 def _socket_error(exc: BaseException) -> GraphSocketError:
     if isinstance(exc, GraphSocketError):
         return exc
+    # Close-before-accept becomes HTTP 403 and drops the 4401 code.
+    response = getattr(exc, "response", None)
+    if getattr(response, "status_code", None) == 403:
+        return GraphSocketError(4401)
     rcvd = getattr(exc, "rcvd", None)
     code = getattr(rcvd, "code", None) if rcvd is not None else None
     return GraphSocketError(code)
@@ -163,9 +167,11 @@ def _node(payload: dict) -> types_pb2.Node:
     for key in _VECTOR_KEYS:
         if key not in props:
             continue
-        vector = _floats(props.pop(key))
-        if vector is not None:
-            vectors[key] = vector
+        vector = _floats(props[key])
+        if vector is None:
+            continue
+        del props[key]
+        vectors[key] = vector
     content = payload.get("content")
     if content is None:
         content = props.get("content", "")
@@ -189,13 +195,10 @@ def _node(payload: dict) -> types_pb2.Node:
 
 def _edge(payload: dict) -> types_pb2.Edge:
     props = dict(payload.get("properties") or payload.get("metadata") or {})
-    if payload.get("weight") is None:
+    try:
+        weight = float(payload.get("weight"))
+    except (TypeError, ValueError):
         weight = 1.0
-    else:
-        try:
-            weight = float(payload["weight"])
-        except (TypeError, ValueError):
-            weight = 0.0
     edge = types_pb2.Edge(
         id=str(payload.get("id") or payload.get("edge_id") or ""),
         family_id=str(payload.get("familyId") or payload.get("family_id") or ""),
@@ -401,13 +404,7 @@ class _WatchHub:
 
 
 def _inactive(context) -> bool:
-    active = getattr(context, "is_active", None)
-    if not callable(active):
-        return False
-    try:
-        return not active()
-    except Exception:
-        return False
+    return not context.is_active()
 
 
 def _watch(hub: _WatchHub, request, context):

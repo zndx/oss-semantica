@@ -50,7 +50,7 @@ def _response(body) -> sparql_pb2.SparqlResponse:
 
 
 def build_native_service(api=None):
-    """One Sparql servicer. Execute is heavy because of its name."""
+    """One Sparql servicer."""
     from signals_engine.types import NativeService
 
     client = api or SemanticaApi()

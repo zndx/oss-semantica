@@ -78,7 +78,7 @@ def _chunks(raw: RawBody):
 
 
 def build_native_service(api=None):
-    """One Provenance servicer. The report stream is not a heavy method."""
+    """One Provenance servicer."""
     import grpc
     from signals_engine.types import NativeService
 

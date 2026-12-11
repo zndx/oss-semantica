@@ -84,7 +84,7 @@ def _import_response(body) -> transfer_pb2.ImportResponse:
 
 
 def build_native_service(api=None):
-    """One Transfer servicer. Export is heavy; ExportDistances is not."""
+    """One Transfer servicer."""
     from signals_engine.types import NativeService
 
     client = api or SemanticaApi()
