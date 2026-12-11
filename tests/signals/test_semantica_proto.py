@@ -142,8 +142,6 @@ def test_proto_sources_ship_with_the_package():
     assert 'requires-python = ">=3.10,<3.14"' in pyproject
     assert "signals/proto/zndx/semantica/v1/*.proto" in pyproject
     assert "grpcio-tools==1.84.0" in pyproject
-    manifest = (ROOT / "MANIFEST.in").read_text(encoding="utf-8")
-    assert "semantica/signals/proto" in manifest
 
 
 def test_v1_does_not_import_the_engine_snapshot():

@@ -377,12 +377,14 @@ override-dependencies = ["oauthlib>=4.0.0"]
 
 [tool.black]
 line-length = 88
-# protoc output is diffed byte for byte. Do not reformat it.
-extend-exclude = "(_pb2\\.py|_pb2_grpc\\.py)$"
+# force-exclude applies to paths passed on the CLI. extend-exclude does not.
+force-exclude = "(_pb2\\.py|_pb2_grpc\\.py)$"
 
 [tool.isort]
 profile = "black"
 skip_glob = ["*_pb2.py", "*_pb2_grpc.py"]
+# skip_glob is ignored for explicit paths unless filter_files is set.
+filter_files = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,3 +1,2 @@
 recursive-include semantica/static *
 recursive-include semantica/ontology/vocabulary *.ttl
-recursive-include semantica/signals/proto *.proto

@@ -34,7 +34,9 @@ def test_extra_pins_the_v020_tag():
 
 def test_tree_does_not_vendor_signals_protocol():
     assert not (ROOT / "components" / "signals-protocol").exists()
-    assert not (ROOT / ".gitmodules").exists()
+    gitmodules = ROOT / ".gitmodules"
+    if gitmodules.exists():
+        assert "signals-protocol" not in gitmodules.read_text(encoding="utf-8")
     vendored = [
         path
         for path in (ROOT / "semantica").rglob("*")

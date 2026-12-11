@@ -8,11 +8,11 @@ import "google/protobuf/struct.proto";
 
 // Lattice caller identity is not a request field.
 // Servicers read metadata:
-//   x-signals-project   required only on the mutation list in Key Decisions
+//   x-signals-project   required only on graph and process-local mutations
 //   x-signals-agent     optional, max 200 chars
 //   x-signals-run-id    optional, max 80 chars
 //   x-signals-tx-id     optional, max 80 chars
-// Missing x-signals-project on that list is INVALID_ARGUMENT.
+// Missing x-signals-project on a mutation is INVALID_ARGUMENT.
 // A value longer than the HTTP max is INVALID_ARGUMENT.
 // Reads forward the metadata when present and do not require it.
 // Header values overwrite a different caller_* body. Peers cannot set caller_*.
