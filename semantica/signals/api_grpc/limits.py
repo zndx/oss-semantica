@@ -44,6 +44,19 @@ def shacl_deadline(peer_deadline_s: float | None = None) -> float:
     return shacl_route_cap() + 5.0
 
 
+def peer_deadline(context, default: float | None) -> float | None:
+    """Seconds the peer has left, or ``default`` when the peer set no deadline."""
+    remaining = getattr(context, "time_remaining", None)
+    if callable(remaining):
+        try:
+            value = remaining()
+        except Exception:
+            value = None
+        if value is not None:
+            return max(0.0, float(value))
+    return default
+
+
 def is_heavy(method: str) -> bool:
     return method in HEAVY_METHODS
 

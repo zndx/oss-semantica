@@ -3,13 +3,27 @@
 from __future__ import annotations
 
 import errno
+import json
+import re
 import socket
 import urllib.error
+import urllib.parse
 from dataclasses import dataclass
+from types import SimpleNamespace
+from typing import Any
 
 import grpc
 
-from semantica.signals.api import HttpError, status_text
+from semantica.signals.api import (
+    HttpError,
+    caller_limit_error,
+    forwarded_caller,
+    status_text,
+)
+from semantica.signals.api_grpc.metrics import (
+    unauthenticated_total,
+    upstream_unavailable_total,
+)
 
 # 200, 201, 204, and 207 are OK and do not come through here.
 _HTTP_CODES = {
@@ -98,6 +112,128 @@ def map_upstream(exc: BaseException) -> MappedStatus:
     if _is_refused(exc) or _is_reset(exc):
         return MappedStatus(grpc.StatusCode.UNAVAILABLE, status_text(exc))
     return MappedStatus(grpc.StatusCode.UNKNOWN, status_text(exc))
+
+
+def reject_caller(
+    context, headers: dict[str, str], *, require_project: bool = False
+) -> None:
+    """Abort when a mutation has no project, or a caller header is too long."""
+    if require_project and not headers.get("x-signals-project"):
+        context.abort(grpc.StatusCode.INVALID_ARGUMENT, "x-signals-project is required")
+    name = caller_limit_error(headers)
+    if name:
+        context.abort(
+            grpc.StatusCode.INVALID_ARGUMENT,
+            f"{name} exceeds the maximum length",
+        )
+
+
+def _conflict_revision(detail: str) -> str:
+    try:
+        parsed = json.loads(detail)
+    except json.JSONDecodeError:
+        return ""
+    if not isinstance(parsed, dict):
+        return ""
+    value = parsed.get("current_revision")
+    nested = parsed.get("detail")
+    if value is None and isinstance(nested, dict):
+        value = nested.get("current_revision")
+    return str(value) if value else ""
+
+
+def _abort(context, code: grpc.StatusCode, message: str, metadata: tuple) -> None:
+    if metadata:
+        setter = getattr(context, "set_trailing_metadata", None)
+        if callable(setter):
+            setter(metadata)
+        abort_with = getattr(context, "abort_with_status", None)
+        if callable(abort_with):
+            abort_with(
+                SimpleNamespace(code=code, details=message, trailing_metadata=metadata)
+            )
+            return
+    context.abort(code, message)
+
+
+def abort_conflict(context, exc: HttpError) -> None:
+    """409. The status text keeps ``current_revision`` and the trailer echoes it."""
+    mapped = map_upstream(exc)
+    revision = _conflict_revision(exc.detail)
+    metadata = (("x-semantica-revision", revision),) if revision else ()
+    message = mapped.message
+    if revision and revision not in message:
+        message = f"{message} {revision}"
+    _abort(context, mapped.code, message, metadata)
+
+
+def abort_upstream(context, exc: BaseException) -> None:
+    mapped = map_upstream(exc)
+    if mapped.code == grpc.StatusCode.UNAVAILABLE:
+        upstream_unavailable_total.inc()
+    elif mapped.code == grpc.StatusCode.UNAUTHENTICATED:
+        unauthenticated_total.inc()
+    _abort(context, mapped.code, mapped.message, ())
+
+
+def upstream(
+    context,
+    api,
+    method: str,
+    path: str,
+    payload: dict | None = None,
+    *,
+    headers: dict[str, str],
+    timeout: float | None = None,
+    data: bytes | None = None,
+    content_type: str | None = None,
+    raw: bool = False,
+) -> tuple[int, Any]:
+    """One HTTP call. ``call`` does not retry; this does not either."""
+    with forwarded_caller(headers):
+        try:
+            return api.call(
+                method,
+                path,
+                payload,
+                timeout=timeout,
+                data=data,
+                content_type=content_type,
+                raw=raw,
+            )
+        except HttpError as exc:
+            if exc.http_status == 409:
+                abort_conflict(context, exc)
+            abort_upstream(context, exc)
+        except Exception as exc:
+            abort_upstream(context, exc)
+    raise RuntimeError("upstream abort did not raise")
+
+
+_FILENAME_STAR = re.compile(
+    r"filename\*\s*=\s*(?:UTF-8''|utf-8'')([^;]+)", re.IGNORECASE
+)
+_FILENAME_QUOTED = re.compile(r'filename\s*=\s*"([^"]*)"', re.IGNORECASE)
+_FILENAME_PLAIN = re.compile(r"filename\s*=\s*([^;]+)", re.IGNORECASE)
+
+
+def content_disposition_filename(disposition: str) -> str:
+    """Filename attribute from a Content-Disposition header, or empty."""
+    text = disposition or ""
+    starred = _FILENAME_STAR.search(text)
+    if starred:
+        return urllib.parse.unquote(starred.group(1).strip().strip('"'))
+    quoted = _FILENAME_QUOTED.search(text)
+    if quoted:
+        return quoted.group(1)
+    plain = _FILENAME_PLAIN.search(text)
+    if plain:
+        return plain.group(1).strip().strip('"')
+    return ""
+
+
+def media_type(value: str) -> str:
+    return (value or "").split(";", 1)[0].strip()
 
 
 def may_retry(method: str, exc: BaseException) -> bool:

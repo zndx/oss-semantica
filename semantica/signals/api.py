@@ -8,11 +8,14 @@ login cookie is not available to the engine.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import os
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Any
 
 _STATUS_TEXT_LIMIT = 1024
@@ -51,12 +54,64 @@ def caller_environ(caller: Any) -> dict[str, str]:
     return env
 
 
+# Header name to the HTTP max. A longer value is INVALID_ARGUMENT.
+CALLER_HEADER_LIMITS = {
+    "x-signals-project": 200,
+    "x-signals-agent": 200,
+    "x-signals-run-id": 80,
+    "x-signals-tx-id": 80,
+}
+
+# Set for one RPC. Unset keeps the process environment, which is how the
+# MCP child forwards its caller. A set value, even empty, wins so a peer
+# does not inherit that environment.
+_caller_headers: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(
+    "semantica_lattice_caller_headers",
+    default=None,
+)
+
+
+def caller_from_context(context) -> dict[str, str]:
+    """Caller headers on this RPC. Blank values are dropped."""
+    found: dict[str, str] = {}
+    metadata = getattr(context, "invocation_metadata", None)
+    items = metadata() if callable(metadata) else None
+    for item in items or []:
+        name = str(item[0]).lower()
+        if name not in CALLER_HEADER_LIMITS:
+            continue
+        value = str(item[1]).strip()
+        if value:
+            found[name] = value
+    return found
+
+
+def caller_limit_error(headers: dict[str, str]) -> str:
+    """Header name that exceeds the HTTP max, or an empty string."""
+    for name, limit in CALLER_HEADER_LIMITS.items():
+        if len(headers.get(name, "")) > limit:
+            return name
+    return ""
+
+
+@contextmanager
+def forwarded_caller(headers: dict[str, str]):
+    token = _caller_headers.set(dict(headers))
+    try:
+        yield
+    finally:
+        _caller_headers.reset(token)
+
+
 def _headers(caller_headers: dict[str, str] | None = None) -> dict[str, str]:
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     key = (os.environ.get("SEMANTICA_API_KEY") or "").strip()
     if key:
         headers["X-API-Key"] = key
-    # None is the MCP child and reads SEMANTICA_CALLER_*. A dict, even {}, does not.
+    # An explicit map wins. Otherwise one RPC may have bound the context var.
+    # None keeps SEMANTICA_CALLER_*. A dict, including {}, does not.
+    if caller_headers is None:
+        caller_headers = _caller_headers.get()
     if caller_headers is None:
         for _attr, _field, header, env_name in CALLER_FIELDS:
             value = (os.environ.get(env_name) or "").strip()
@@ -107,6 +162,15 @@ def _http_detail(raw: bytes) -> Any:
     return text
 
 
+@dataclass(frozen=True)
+class RawBody:
+    """Non-JSON 2xx body. ``body`` is the exact bytes, not a decoded document."""
+
+    body: bytes
+    content_disposition: str
+    media_type: str
+
+
 class HttpError(Exception):
     """Non-2xx from the HTTP process. The code is an attribute, not message text."""
 
@@ -130,26 +194,46 @@ class SemanticaApi:
         payload: dict | None = None,
         timeout: float | None = None,
         headers: dict[str, str] | None = None,
+        *,
+        data: bytes | None = None,
+        content_type: str | None = None,
+        raw: bool = False,
     ) -> tuple[int, Any]:
         wait = self.timeout if timeout is None else timeout
-        body = None if payload is None else json.dumps(payload).encode()
-        # headers=None keeps SEMANTICA_CALLER_*. A dict, including {}, does not.
+        if data is not None:
+            body: bytes | None = data
+        elif payload is None:
+            body = None
+        else:
+            body = json.dumps(payload).encode()
+        request_headers = _headers(headers)
+        if content_type is not None:
+            request_headers["Content-Type"] = content_type
+        if raw:
+            request_headers["Accept"] = "*/*"
         request = urllib.request.Request(
             self.base + path,
             data=body,
             method=method,
-            headers=_headers(headers),
+            headers=request_headers,
         )
         try:
             with urllib.request.urlopen(request, timeout=wait) as response:
-                raw = response.read()
+                downloaded = response.read()
                 status = int(response.status)
+                if raw:
+                    header_map = response.headers
+                    disposition = header_map.get("Content-Disposition") or ""
+                    media = header_map.get("Content-Type") or ""
+                    return status, RawBody(
+                        downloaded or b"", str(disposition), str(media)
+                    )
         except urllib.error.HTTPError as exc:
-            raw = exc.read() if exc.fp is not None else b""
-            raise HttpError(int(exc.code), _http_detail(raw)) from exc
-        if not raw:
+            downloaded = exc.read() if exc.fp is not None else b""
+            raise HttpError(int(exc.code), _http_detail(downloaded)) from exc
+        if not downloaded:
             return status, None
-        return status, json.loads(raw.decode())
+        return status, json.loads(downloaded.decode())
 
     def search_nodes(
         self, query: str, limit: int = 8, node_type: str | None = None

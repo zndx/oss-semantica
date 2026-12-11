@@ -229,9 +229,14 @@ def test_each_landed_module_is_one_service():
         "zndx.semantica.v1.Decisions",
         "zndx.semantica.v1.Enrichment",
         "zndx.semantica.v1.Graph",
+        "zndx.semantica.v1.Graph",
+        "zndx.semantica.v1.Markdown",
         "zndx.semantica.v1.Memories",
         "zndx.semantica.v1.Ontology",
+        "zndx.semantica.v1.Provenance",
+        "zndx.semantica.v1.Sparql",
         "zndx.semantica.v1.Temporal",
+        "zndx.semantica.v1.Transfer",
         "zndx.semantica.v1.Vocabulary",
     ]
     assert names.count("zndx.semantica.v1.Decisions") == 1
@@ -451,17 +456,22 @@ def test_landed_services_advertise_on_startup(monkeypatch):
     monkeypatch.delenv("SEMANTICA_LATTICE_API", raising=False)
     native = lattice_native()
     assert native[0].full_name == "zndx.agent.v1.Agents"
-    assert {item.full_name for item in native[1:]} == {
+    assert sorted(item.full_name for item in native[1:]) == [
         "zndx.semantica.v1.Analytics",
         "zndx.semantica.v1.Annotations",
         "zndx.semantica.v1.Decisions",
         "zndx.semantica.v1.Enrichment",
         "zndx.semantica.v1.Graph",
+        "zndx.semantica.v1.Graph",
+        "zndx.semantica.v1.Markdown",
         "zndx.semantica.v1.Memories",
         "zndx.semantica.v1.Ontology",
+        "zndx.semantica.v1.Provenance",
+        "zndx.semantica.v1.Sparql",
         "zndx.semantica.v1.Temporal",
+        "zndx.semantica.v1.Transfer",
         "zndx.semantica.v1.Vocabulary",
-    }
+    ]
     engine = _serve(native)
     try:
         names = _advertised(engine)
@@ -485,9 +495,13 @@ def test_landed_services_advertise_on_startup(monkeypatch):
     assert "zndx.semantica.v1.Decisions" in names
     assert "zndx.semantica.v1.Enrichment" in names
     assert "zndx.semantica.v1.Graph" in names
+    assert "zndx.semantica.v1.Markdown" in names
     assert "zndx.semantica.v1.Memories" in names
     assert "zndx.semantica.v1.Ontology" in names
+    assert "zndx.semantica.v1.Provenance" in names
+    assert "zndx.semantica.v1.Sparql" in names
     assert "zndx.semantica.v1.Temporal" in names
+    assert "zndx.semantica.v1.Transfer" in names
     assert "zndx.semantica.v1.Vocabulary" in names
     methods = {
         method.name
