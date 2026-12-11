@@ -11,26 +11,17 @@ let
   enginePort = 50751;
   pgPort = 5588;
   signalsRoot = "${builtins.getEnv "HOME"}/local/src/wxs/signals";
-  # One lab credential for both processes. Created only when the file is
-  # missing, so a restart does not rotate it. link(2) keeps the first key
-  # if both processes start before the file exists. Not exported from the
-  # nix env: the value must not land in devenv.nix, logs, or git.
+  # Shared lab credential, written once. processes.engine waits until
+  # processes.semantica is ready (unsuffixed after defaults to @ready), and
+  # this file is written before that probe, so the engine only reads it.
   provisionApiKey = ''
     key_file="${config.devenv.root}/.devenv/state/semantica-api.key"
     mkdir -p "$(dirname "$key_file")"
-    if [[ -e "$key_file" && ! -s "$key_file" ]]; then
-      rm -f "$key_file"
-    fi
     if [[ ! -s "$key_file" ]]; then
-      tmp="$(mktemp "$(dirname "$key_file")/semantica-api.key.XXXXXX")"
-      python -c 'import secrets; print(secrets.token_urlsafe(32), end="")' > "$tmp"
-      if [[ -s "$tmp" ]]; then
-        chmod 600 "$tmp"
-        ln "$tmp" "$key_file" 2>/dev/null || true
-      fi
-      rm -f "$tmp"
+      # Redirect keeps the mode of an existing empty file, so set 0600 here.
+      (umask 077; python -c 'import secrets; print(secrets.token_urlsafe(32), end="")' > "$key_file")
+      chmod 600 "$key_file"
     fi
-    chmod 600 "$key_file"
     SEMANTICA_API_KEY="$(<"$key_file")"
     export SEMANTICA_API_KEY
     if [[ -z "$SEMANTICA_API_KEY" ]]; then
