@@ -31,8 +31,7 @@ log = logging.getLogger("semantica.signals.api_grpc.decisions")
 
 _SERVICE = "zndx.semantica.v1.Decisions"
 
-# Seconds when the peer set no deadline. The lattice deadline table puts a
-# decision page or a link at 10s, and a chain, explain, or record at 30s.
+# Seconds when the peer set no deadline.
 # SearchPrecedents is the scenario search, so it waits with Chain and Explain.
 _DEADLINE = {
     "List": 10.0,
@@ -182,24 +181,18 @@ def _decision_path(decision_id: str, suffix: str = "") -> str:
 
 
 def _route_timeout(context, cap: float) -> float:
+    """Cap when the peer set no deadline. Otherwise the time left, still capped.
+
+    Do not subtract a flat reserve or raise the wait above the time the peer
+    has left. A Record must not stay in flight after the RPC is cancelled.
+    """
     reader = getattr(context, "time_remaining", None)
     if not callable(reader):
         return cap
-    try:
-        remaining = reader()
-    except Exception:
-        return cap
+    remaining = reader()
     if remaining is None:
         return cap
-    try:
-        remaining = float(remaining)
-    except (TypeError, ValueError):
-        return cap
-    if math.isinf(remaining):
-        return cap
-    # The HTTP wait is shorter than the peer deadline so a slow route surfaces
-    # as DEADLINE_EXCEEDED instead of the peer cancelling first. Floor at 1s.
-    return max(1.0, min(remaining - 5.0, cap))
+    return min(remaining, cap)
 
 
 def _number(value: Any) -> float | None:
@@ -678,7 +671,8 @@ def _record_body(request, meta: dict[str, str]) -> dict[str, Any]:
     if not request.HasField("confidence"):
         raise _RpcError(grpc.StatusCode.INVALID_ARGUMENT, "confidence is required")
     confidence = float(request.confidence)
-    if confidence < 0.0 or confidence > 1.0:
+    # NaN fails both comparisons, and json.dumps would emit a bare NaN.
+    if not math.isfinite(confidence) or confidence < 0.0 or confidence > 1.0:
         raise _RpcError(
             grpc.StatusCode.INVALID_ARGUMENT, "confidence must be between 0 and 1"
         )

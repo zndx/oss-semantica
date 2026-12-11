@@ -18,13 +18,6 @@ from semantica.signals.api_grpc.services.decisions import (  # noqa: E402
 )
 from semantica.signals.wire.zndx.semantica.v1 import decisions_pb2  # noqa: E402
 
-_CALLER = (
-    ("x-signals-project", "hermes"),
-    ("x-signals-agent", "overwatch"),
-    ("x-signals-run-id", "run-1"),
-    ("x-signals-tx-id", "tx-1"),
-)
-
 
 class _Abort(Exception):
     def __init__(self, code, details):
@@ -127,29 +120,79 @@ def test_record_cannot_smuggle_a_caller_and_posts_the_metadata(monkeypatch):
         request.caller_project = "smuggled"
 
     monkeypatch.setenv("SEMANTICA_CALLER_PROJECT", "from-env")
-    body = _decision(
-        caller_project="hermes",
-        caller_agent="overwatch",
-        run_id="run-1",
-        tx_id="tx-1",
-    )
+    monkeypatch.setenv("SEMANTICA_CALLER_AGENT", "env-agent")
+    monkeypatch.setenv("SEMANTICA_CALLER_RUN_ID", "env-run")
+    monkeypatch.setenv("SEMANTICA_CALLER_TX_ID", "env-tx")
+    body = _decision(caller_project="hermes")
     seen = _install(monkeypatch, [_ok(body)])
 
-    response = _service().Record(request, _Context(_CALLER))
+    response = _service().Record(request, _Context((("x-signals-project", "hermes"),)))
 
     sent = json.loads(seen[0].data.decode())
     assert sent["caller_project"] == "hermes"
-    assert sent["caller_agent"] == "overwatch"
-    assert sent["run_id"] == "run-1"
-    assert sent["tx_id"] == "tx-1"
+    assert "caller_agent" not in sent
+    assert "run_id" not in sent
+    assert "tx_id" not in sent
     assert sent["outcome"] == "approved"
     assert sent["policy_result"] == "blocked"
     assert "smuggled" not in json.dumps(sent)
     assert "from-env" not in json.dumps(sent)
-    assert seen[0].get_header("X-signals-project") == "hermes"
+    assert "env-agent" not in json.dumps(sent)
+    assert "env-run" not in json.dumps(sent)
+    assert "env-tx" not in json.dumps(sent)
+    headers = {key.lower(): value for key, value in seen[0].header_items()}
+    assert headers["x-signals-project"] == "hermes"
+    assert "x-signals-agent" not in headers
+    assert "x-signals-run-id" not in headers
+    assert "x-signals-tx-id" not in headers
     assert seen[0].get_method() == "POST"
     assert response.caller_project == "hermes"
     assert response.outcome == "approved"
+
+
+def test_record_rejects_non_finite_confidence_before_http(monkeypatch):
+    seen = _install(monkeypatch, [_ok(_decision())])
+    request = _record_request()
+    request.confidence = float("nan")
+
+    with pytest.raises(_Abort) as err:
+        _service().Record(request, _Context((("x-signals-project", "hermes"),)))
+
+    assert err.value.code == grpc.StatusCode.INVALID_ARGUMENT
+    assert seen == []
+
+
+def test_http_wait_is_the_cap_or_the_time_the_peer_has_left(monkeypatch):
+    waits = []
+
+    def urlopen(request, timeout=None):
+        waits.append(timeout)
+        if request.get_method() == "POST":
+            return _ok(_decision())
+        return _ok([])
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    service = _service()
+    project = (("x-signals-project", "hermes"),)
+
+    class _Deadline(_Context):
+        def __init__(self, remaining, metadata=()):
+            super().__init__(metadata)
+            self._remaining = remaining
+
+        def time_remaining(self):
+            return self._remaining
+
+    service.List(decisions_pb2.ListDecisionsRequest(), _Context())
+    service.List(decisions_pb2.ListDecisionsRequest(), _Deadline(None))
+    service.List(decisions_pb2.ListDecisionsRequest(), _Deadline(10.0))
+    service.List(decisions_pb2.ListDecisionsRequest(), _Deadline(0.2))
+    service.List(decisions_pb2.ListDecisionsRequest(), _Deadline(9.22e18))
+    service.Record(_record_request(), _Context(project))
+    service.Record(_record_request(), _Deadline(30.0, project))
+    service.Record(_record_request(), _Deadline(0.05, project))
+
+    assert waits == [10.0, 10.0, 10.0, 0.2, 10.0, 30.0, 30.0, 0.05]
 
 
 def test_record_and_link_require_a_project_before_any_http_call(monkeypatch):

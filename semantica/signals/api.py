@@ -126,14 +126,19 @@ class SemanticaApi:
     ) -> tuple[int, Any]:
         wait = self.timeout if timeout is None else timeout
         body = None if payload is None else json.dumps(payload).encode()
-        # Peer metadata overlays the process environment. A lattice servicer
-        # passes the invocation values, and those must win over SEMANTICA_CALLER_*.
+        # headers=None keeps SEMANTICA_CALLER_* for MCP and the convenience
+        # methods. A map owns the caller headers: the process values are
+        # dropped first, and a blank overlay value is not written back.
         sent = _headers()
-        for key, value in (headers or {}).items():
-            if value is None:
-                continue
-            text = str(value).strip()
-            if text:
+        if headers is not None:
+            for _attr, _field, header, _env in CALLER_FIELDS:
+                sent.pop(header, None)
+            for key, value in headers.items():
+                if value is None:
+                    continue
+                text = str(value).strip()
+                if not text:
+                    continue
                 sent[key] = text
         request = urllib.request.Request(
             self.base + path,
