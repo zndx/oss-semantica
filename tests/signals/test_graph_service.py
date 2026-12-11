@@ -138,8 +138,8 @@ def test_build_native_service_returns_one_graph_service():
     service = graph_service.build_native_service(SemanticaApi("http://127.0.0.1:9"))
     assert service.full_name == graph_pb2.DESCRIPTOR.services_by_name["Graph"].full_name
     assert not isinstance(service, (list, tuple))
-    found = semantica_api()
-    assert [item.full_name for item in found] == [service.full_name]
+    loaded = [item.full_name for item in semantica_api()]
+    assert loaded.count(service.full_name) == 1
 
 
 def test_get_node_404_is_not_found_without_a_project(upstream):
@@ -634,10 +634,9 @@ def test_remaining_reads_use_the_query_routes(upstream):
     assert upstream.requests[-1]["path"] == "/api/graph/stats"
 
 
-def test_watch_stays_unimplemented():
-    context = _Context()
-    with pytest.raises(NotImplementedError):
-        graph_service.build_native_service(
-            SemanticaApi("http://127.0.0.1:9")
-        ).servicer.Watch(graph_pb2.WatchRequest(), context)
-    assert context.code() == grpc.StatusCode.UNIMPLEMENTED
+def test_watch_is_on_the_graph_servicer():
+    servicer = graph_service.build_native_service(
+        SemanticaApi("http://127.0.0.1:9")
+    ).servicer
+    assert "Watch" in type(servicer).__dict__
+    assert "ListNodes" in type(servicer).__dict__

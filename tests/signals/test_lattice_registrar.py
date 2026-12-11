@@ -229,7 +229,7 @@ def test_each_landed_module_is_one_service():
         "zndx.semantica.v1.Decisions",
         "zndx.semantica.v1.Enrichment",
         "zndx.semantica.v1.Graph",
-        "zndx.semantica.v1.Graph",
+        "zndx.semantica.v1.Info",
         "zndx.semantica.v1.Markdown",
         "zndx.semantica.v1.Memories",
         "zndx.semantica.v1.Ontology",
@@ -462,7 +462,7 @@ def test_landed_services_advertise_on_startup(monkeypatch):
         "zndx.semantica.v1.Decisions",
         "zndx.semantica.v1.Enrichment",
         "zndx.semantica.v1.Graph",
-        "zndx.semantica.v1.Graph",
+        "zndx.semantica.v1.Info",
         "zndx.semantica.v1.Markdown",
         "zndx.semantica.v1.Memories",
         "zndx.semantica.v1.Ontology",
@@ -490,19 +490,23 @@ def test_landed_services_advertise_on_startup(monkeypatch):
     finally:
         engine.stop()
     assert "zndx.agent.v1.Agents" in names
-    assert "zndx.semantica.v1.Analytics" in names
-    assert "zndx.semantica.v1.Annotations" in names
-    assert "zndx.semantica.v1.Decisions" in names
-    assert "zndx.semantica.v1.Enrichment" in names
-    assert "zndx.semantica.v1.Graph" in names
-    assert "zndx.semantica.v1.Markdown" in names
-    assert "zndx.semantica.v1.Memories" in names
-    assert "zndx.semantica.v1.Ontology" in names
-    assert "zndx.semantica.v1.Provenance" in names
-    assert "zndx.semantica.v1.Sparql" in names
-    assert "zndx.semantica.v1.Temporal" in names
-    assert "zndx.semantica.v1.Transfer" in names
-    assert "zndx.semantica.v1.Vocabulary" in names
+    for service in (
+        "Analytics",
+        "Annotations",
+        "Decisions",
+        "Enrichment",
+        "Graph",
+        "Info",
+        "Markdown",
+        "Memories",
+        "Ontology",
+        "Provenance",
+        "Sparql",
+        "Temporal",
+        "Transfer",
+        "Vocabulary",
+    ):
+        assert f"zndx.semantica.v1.{service}" in names
     methods = {
         method.name
         for service in vocabulary.service

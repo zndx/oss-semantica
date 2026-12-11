@@ -26,6 +26,7 @@ from semantica.signals.api_grpc.metrics import (  # noqa: E402
 )
 from semantica.signals.api_grpc.policy import PolicyHook  # noqa: E402
 from semantica.signals.api_grpc.registry import guard_servicer  # noqa: E402
+from semantica.signals.api_grpc.services import graph as graph_mod  # noqa: E402
 from semantica.signals.api_grpc.services import markdown as markdown_mod  # noqa: E402
 from semantica.signals.api_grpc.services import provenance as provenance_mod
 from semantica.signals.api_grpc.services import sparql as sparql_mod
@@ -855,7 +856,7 @@ def test_watch_fans_out_then_resyncs_without_a_cursor(monkeypatch, sockets):
     monkeypatch.setenv("SEMANTICA_HTTP_URL", "http://127.0.0.1:8070")
     monkeypatch.setenv("SEMANTICA_API_KEY", "lab-key")
     monkeypatch.setenv("SEMANTICA_API_KEY_PREVIOUS", "old-key")
-    servicer = watch_mod.build_native_service().servicer
+    servicer = graph_mod.build_native_service().servicer
     stream = servicer.Watch(graph_pb2.WatchRequest(), Context())
     try:
         assert _wait_until(lambda: len(sockets) >= 1)
@@ -954,7 +955,7 @@ def test_watch_fans_out_then_resyncs_without_a_cursor(monkeypatch, sockets):
 
 def test_watch_subscriber_cap_is_64(sockets):
     reset_metrics()
-    servicer = watch_mod.build_native_service().servicer
+    servicer = graph_mod.build_native_service().servicer
     streams = []
     try:
         for _ in range(64):
@@ -978,7 +979,7 @@ def test_watch_subscriber_cap_is_64(sockets):
 
 def test_watch_cancel_releases_the_subscriber_slot(sockets):
     reset_metrics()
-    servicer = watch_mod.build_native_service().servicer
+    servicer = graph_mod.build_native_service().servicer
     context = Context()
     stream = servicer.Watch(graph_pb2.WatchRequest(), context)
     try:
@@ -992,7 +993,7 @@ def test_watch_cancel_releases_the_subscriber_slot(sockets):
 
 
 def test_watch_keeps_a_bad_vector_and_uses_the_session_weight(sockets):
-    servicer = watch_mod.build_native_service().servicer
+    servicer = graph_mod.build_native_service().servicer
     stream = servicer.Watch(graph_pb2.WatchRequest(), Context())
     try:
         assert _wait_until(lambda: len(sockets) >= 1)
@@ -1058,7 +1059,7 @@ def test_watch_handshake_403_is_unauthenticated(monkeypatch):
     ws_client = importlib.import_module("websockets.sync.client")
     monkeypatch.setattr(ws_client, "connect", connect)
     reset_metrics()
-    servicer = watch_mod.build_native_service().servicer
+    servicer = graph_mod.build_native_service().servicer
     stream = servicer.Watch(graph_pb2.WatchRequest(), Context())
     try:
         with pytest.raises(Abort) as err:
@@ -1078,7 +1079,7 @@ def test_watch_close_4401_is_unauthenticated(monkeypatch):
 
     monkeypatch.setattr(watch_mod, "open_graph_socket", connect)
     reset_metrics()
-    servicer = watch_mod.build_native_service().servicer
+    servicer = graph_mod.build_native_service().servicer
     stream = servicer.Watch(graph_pb2.WatchRequest(), Context())
     try:
         with pytest.raises(Abort) as err:
@@ -1090,19 +1091,20 @@ def test_watch_close_4401_is_unauthenticated(monkeypatch):
         reset_metrics()
 
 
-def test_watch_leaves_the_other_graph_rpcs_unimplemented():
-    service = watch_mod.build_native_service()
+def test_watch_is_registered_once_on_the_graph_servicer():
+    assert not hasattr(watch_mod, "build_native_service")
+    service = graph_mod.build_native_service()
     assert service.full_name == graph_pb2.DESCRIPTOR.services_by_name["Graph"].full_name
     defined = type(service.servicer).__dict__
     assert "Watch" in defined
-    assert "ListNodes" not in defined
-    assert "GetNode" not in defined
+    assert "ListNodes" in defined
+    assert "GetNode" in defined
 
 
 def test_watch_heartbeat_uses_a_30_second_interval(monkeypatch, sockets):
     assert watch_mod.HEARTBEAT_SECONDS == 30
     monkeypatch.setattr(watch_mod, "HEARTBEAT_SECONDS", 0.05)
-    servicer = watch_mod.build_native_service().servicer
+    servicer = graph_mod.build_native_service().servicer
     stream = servicer.Watch(graph_pb2.WatchRequest(), Context())
     try:
         assert _wait_until(lambda: len(sockets) >= 1)

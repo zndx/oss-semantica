@@ -22,7 +22,6 @@ from semantica.signals.api_grpc.metrics import (
 )
 from semantica.signals.wire.zndx.semantica.v1 import (
     graph_pb2,
-    graph_pb2_grpc,
     types_pb2,
 )
 
@@ -453,21 +452,3 @@ def _watch(hub: _WatchHub, request, context):
             hub.release(sub)
 
     return events()
-
-
-def build_native_service():
-    """Graph, but only Watch. The other Graph RPCs stay unimplemented."""
-    from signals_engine.types import NativeService
-
-    hub = _WatchHub()
-
-    class Servicer(graph_pb2_grpc.GraphServicer):
-        def Watch(self, request, context):
-            return _watch(hub, request, context)
-
-    full_name = graph_pb2.DESCRIPTOR.services_by_name["Graph"].full_name
-    return NativeService(
-        add_to_server=graph_pb2_grpc.add_GraphServicer_to_server,
-        servicer=Servicer(),
-        full_name=full_name,
-    )

@@ -20,6 +20,7 @@ from semantica.signals.api_grpc.metrics import (
     unauthenticated_total,
     upstream_unavailable_total,
 )
+from semantica.signals.api_grpc.services.watch import _watch, _WatchHub
 from semantica.signals.wire.zndx.semantica.v1 import (
     graph_pb2,
     graph_pb2_grpc,
@@ -428,6 +429,8 @@ def _stats(body: Any) -> graph_pb2.GraphStats:
 class GraphServicer(graph_pb2_grpc.GraphServicer):
     def __init__(self, api: SemanticaApi) -> None:
         self._api = api
+        # One hub, so every Watch subscriber shares one upstream socket.
+        self._watch_hub = _WatchHub()
 
     def _record(
         self,
@@ -706,6 +709,9 @@ class GraphServicer(graph_pb2_grpc.GraphServicer):
             lambda: self._api.graph_stats(headers=labels),
             _stats,
         )
+
+    def Watch(self, request, context):
+        return _watch(self._watch_hub, request, context)
 
 
 def _stream_nodes(servicer, context, request, started, labels, header, nodes):
