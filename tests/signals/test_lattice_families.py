@@ -188,14 +188,17 @@ def futures_server():
 def test_registrar_loads_one_service_per_module():
     found = semantica_api()
     names = [item.full_name for item in found]
-    assert len(found) == 5
-    assert set(names) == {
+    expected = {
         "zndx.semantica.v1.Temporal",
         "zndx.semantica.v1.Analytics",
         "zndx.semantica.v1.Enrichment",
         "zndx.semantica.v1.Annotations",
         "zndx.semantica.v1.Memories",
     }
+    # Later stack branches land more services in this same package.
+    assert expected <= set(names)
+    for name in expected:
+        assert names.count(name) == 1
 
 
 def test_bad_snapshot_timestamp_is_forwarded_and_stays_now(lattice):
