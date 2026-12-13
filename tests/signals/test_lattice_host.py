@@ -24,7 +24,7 @@ PYPROJECT = ROOT / "pyproject.toml"
 
 def test_extra_pins_the_v020_tag():
     text = PYPROJECT.read_text(encoding="utf-8")
-    assert SIGNALS_ENGINE_TAG == "v0.2.0"
+    assert SIGNALS_ENGINE_TAG == "eb6b72c"
     assert SIGNALS_ENGINE_REQUIREMENT in text
     assert "python_version >= '3.11'" in text
     # The lattice extra is a peer process, not part of the KG bundle.
@@ -85,7 +85,7 @@ def test_installed_pin_matches_the_v020_protocol_stamp():
     proto = signals_engine.proto_root()
     assert (proto / "zndx" / "engine" / "v1" / "engine.proto").is_file()
     assert (proto / "inference" / "open_inference_grpc.proto").is_file()
-    # Product protos may live here. The engine snapshot may not.
+    assert (proto / "zndx" / "semantica" / "v1" / "decisions.proto").is_file()
     assert not (ROOT / "components" / "signals-protocol").exists()
     gitmodules = ROOT / ".gitmodules"
     if gitmodules.exists():
@@ -187,4 +187,4 @@ def test_module_imports_on_the_core_interpreter():
     assert sys.version_info >= (3, 10)
     import semantica.signals as signals
 
-    assert signals.SIGNALS_ENGINE_TAG == "v0.2.0"
+    assert signals.SIGNALS_ENGINE_TAG == "eb6b72c"

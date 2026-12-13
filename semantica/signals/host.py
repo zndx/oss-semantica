@@ -16,13 +16,13 @@ from semantica.utils.exceptions import ProcessingError
 
 log = logging.getLogger("semantica.signals")
 
-# v0.2.0. A later tag replaces this pin in pyproject.toml; the protocol
-# commit below is the stamp of that tag.
-SIGNALS_ENGINE_TAG = "v0.2.0"
+# Commit eb6b72c on signals-engine main. Package version is still 0.2.0.
+# The protocol stamp is the signals-protocol commit that added zndx.semantica.v1.
+SIGNALS_ENGINE_TAG = "eb6b72c"
 SIGNALS_ENGINE_REQUIREMENT = (
-    "signals-engine @ git+https://github.com/weathership/signals-engine.git@v0.2.0"
+    "signals-engine @ git+https://github.com/weathership/signals-engine.git@eb6b72c"
 )
-EXPECTED_PROTOCOL_SHA = "fa0c09e5a9c4fd551810efbbfc5b80685d05d1fd"
+EXPECTED_PROTOCOL_SHA = "c6213f695eb6bf68758285a85c55f85bbcfd1480"
 
 _INSTALL_HINT = (
     "signals-engine is not installed. On Python 3.11 or newer, install it with: "
