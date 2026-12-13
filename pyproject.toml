@@ -297,9 +297,10 @@ explorer-lite = [
 # generated stubs live in weathership/signals-engine. This extra pins a
 # release tag. Semantica imports that package and registers product servicers
 # beside it. It does not vendor signals-protocol and it does not compile
-# zndx.engine or zndx.agent stubs. Product protos (zndx.semantica.v1) are
-# compiled with this extra's grpc_tools. Engine changes land in that
-# repository and arrive here as a new tag.
+# zndx.engine or zndx.agent stubs. The canonical zndx.semantica.v1 text is
+# signals-protocol. The copy under semantica/signals/proto matches it and is
+# what this extra's grpc_tools compiles for the server. Engine changes land
+# in that repository and arrive here as a new tag.
 #
 # v0.2.0 requires Python >=3.11, grpcio >=1.84.0, and protobuf >=7.35.1,<8.
 # The core install stays on Python 3.10, so this extra is not part of

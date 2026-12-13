@@ -4,7 +4,9 @@ description: "Typed Explorer RPCs on the lattice port. Peers authenticate to the
 icon: "share-nodes"
 ---
 
-`semantica-signals` serves `zndx.semantica.v1` on the same lattice port as Engine, OIP, and `zndx.agent.v1.Agents`. A federated peer dials that port. It does not receive a Semantica credential: no API key, no session cookie, and no `zndx` password. The peer authenticates only to the lattice. The engine is the process that calls `semantica-server`.
+`semantica-signals` serves `zndx.semantica.v1` on the same lattice port as Engine, OIP, and `zndx.agent.v1.Agents`. The canonical proto is `proto/zndx/semantica/v1/` in signals-protocol (`specification/protocol/semantica_grpc.md`). This tree matches those bytes so the server can build. A product process talks only to its own engine. That engine dials this port. It does not receive a Semantica credential: no API key, no session cookie, and no `zndx` password. The peer authenticates only to the lattice. This engine is the process that calls `semantica-server`.
+
+An agenda attachment with `uri` `semantica://markdown/context-node` or `semantica://markdown/agent-memory` names a markdown resource. `name` is the resource id. The engine that opens the item calls `Markdown.Read`.
 
 ## What a peer does not hold
 
